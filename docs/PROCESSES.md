@@ -69,18 +69,42 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   abiertos a cualquier sesión (`users`, `folders`, `files`, `auth/logout`) declaran
   `@Roles(...ALL_ROLES)`, constante exportada por `src/common/decorators/roles.decorator.ts`.
 - **Notas:** ambos guards se registran como `APP_GUARD` en `src/auth/auth.module.ts`, en ese
-  orden (JWT primero). Un cambio de rol se refleja en el próximo refresh de token, no de forma
-  instantánea (el rol no se relee de la base de datos en cada request, por diseño: evita una
-  consulta extra por petición).
+  orden (JWT primero). **Cambio de diseño en la etapa 1 del admin (2026-12-04):** el rol ya
+  **sí** se relee de la base en cada petición (ver "Validación de sesión y estado de cuenta"):
+  una consulta por clave primaria es el precio de que suspender a alguien o quitarle el rol de
+  ADMIN surta efecto al instante y no a los 15 minutos.
 
-### Asignación de rol (germen del módulo `admin`)
-- **Módulos:** `src/admin`, `src/users`
-- **Disparador:** `PATCH /api/admin/users/:id/role` (`@Roles(ADMIN)`)
-- **Pasos:** valida que el usuario objetivo exista → actualiza `role` → devuelve
-  `{ id, username, role }`.
-- **Notas:** único endpoint del módulo `admin` hasta la Fase 11 (administración completa). La
-  automatización con la Universidad de Antioquia (Fase 12) reemplazará este flujo manual para
-  el rol TEACHER.
+### Validación de sesión y estado de cuenta (etapa 1 del admin, 2026-12-04)
+- **Módulos:** `src/auth` (`strategies/validate-session.ts`, `utils/account-access.util.ts`),
+  `src/users` (`UserAccountsService.getAuthState`/`touchLastSeen`)
+- **Disparador:** toda petición con access token y todo refresh; el login aplica la misma regla.
+- **Pasos:** firma válida (passport) → `getAuthState(sub)` → si el usuario no existe o
+  `tokenVersion !== payload.tv ?? 0` → `401` → si la cuenta está suspendida (vigente) o dada de
+  baja → `403` con `code` → marca `lastSeenAt` (como mucho cada 5 minutos, sin bloquear la
+  petición) → `request.user = { id, email, role }` con el **rol de la base**.
+- **Quién sube `tokenVersion`:** suspensión, cambio de rol y (flujo de cuenta) cambio o
+  restablecimiento de contraseña, con `UserAccountsService.bumpTokenVersion`. Subirlo invalida a
+  la vez access y refresh: el cliente recibe `401`, su refresh también falla, y en el login ve el
+  `403` con el motivo.
+- **Suspensión vencida:** no hay job; `effectiveStatus` la trata como `ACTIVE` en cuanto pasa la
+  fecha (login, sesión y panel usan la misma función).
+
+### Panel de administración — etapa 1 (germen ampliado del módulo `admin`)
+- **Módulos:** `src/admin` (`AdminService`, tabla propia `admin_audit_logs`), `src/users`
+  (`UserAccountsService` para todo dato de usuario, `UsersService.getPublicViewsByIds` para los
+  contadores de la ficha)
+- **Disparadores:** los endpoints de `/api/admin` listados en `API-CONTRACTS.md`
+  ("Administración — etapa 1"), todos `@Roles(ADMIN)`.
+- **Pasos de toda acción:** carga la fila (`404`) → reglas (no sobre uno mismo; nunca dejar la
+  plataforma sin ADMIN activo; estado coherente) → cambio vía `UserAccountsService` → **una fila
+  en `admin_audit_logs`** con motivo y antes/después → devuelve la ficha actualizada.
+- **Solicitudes de tipo:** el usuario elige con `PATCH /api/users/me/account-type`; los tipos
+  que requieren aprobación esperan en `requestedAccountType` y el panel los aprueba o rechaza.
+- **Verificado:** regalo del admin con vencimiento (`ADMIN_GRANT`). La vía de pago
+  (`SUBSCRIPTION`) se conecta cuando existan pagos; el modelo ya la soporta.
+- **Notas:** la regla 7 se respeta: `admin` no consulta `users` ni `verifications` con Prisma.
+  La automatización con la Universidad de Antioquia (Fase 12) aprobaría `TEACHER` sola en vez
+  de la cola manual.
 
 ### Eventos de dominio (scaffold, Fase 0)
 - **Módulos:** `src/events`
@@ -135,7 +159,9 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Pasos:** login valida credenciales y emite par de tokens; refresh acepta cookie httpOnly
   (web) o refresh token en body (móvil) vía `jwt-refresh.strategy`; logout limpia la cookie.
 - **Notas:** access token corto vivido, solo en memoria del cliente. Guard JWT global: todo
-  endpoint es privado salvo `@Public()`.
+  endpoint es privado salvo `@Public()`. Desde la etapa 1 del admin los dos tokens llevan `tv`
+  (`tokenVersion`) y el login rechaza cuentas suspendidas o dadas de baja **después** de validar
+  la contraseña (ver "Validación de sesión y estado de cuenta").
 
 ### CRUD de carpetas y navegación del árbol (sub-carpetas desde la Fase 1)
 - **Módulos:** `src/folders`
@@ -379,6 +405,9 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Qué:** `TransformInterceptor` envuelve las respuestas, `HttpExceptionFilter` normaliza los
   errores, `ValidationPipe` global con whitelist, throttling (`@nestjs/throttler`), CORS con
   credenciales para la web.
+- **Errores con código (2026-12-04):** `HttpExceptionFilter` copia `code` y `details` al
+  envelope de error cuando la excepción los trae (`throw new ForbiddenException({ message, code,
+  details })`). Aditivo: los errores sin código no cambian.
 
 ---
 

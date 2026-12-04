@@ -82,6 +82,42 @@
         ]
       }
     },
+    "/users/me/account-type": {
+      "patch": {
+        "operationId": "UsersController_chooseAccountType",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChooseAccountTypeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeView"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/users/me/avatar/presign": {
       "post": {
         "operationId": "UsersController_presignAvatar",
@@ -1950,9 +1986,158 @@
         ]
       }
     },
+    "/admin/users": {
+      "get": {
+        "operationId": "AdminController_listUsers",
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Cursor opaco devuelto por la página anterior.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Coincide sin distinguir mayúsculas con nombre, username o correo, y de forma exacta con la cédula.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "USER",
+                "ADMIN",
+                "SUPPORT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Estado efectivo: una suspensión vencida cuenta como `ACTIVE`.",
+            "schema": {
+              "enum": [
+                "ACTIVE",
+                "SUSPENDED",
+                "BANNED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "accountType",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "STUDENT",
+                "TEACHER",
+                "DIRECTIVE",
+                "COLLECTIVE",
+                "INSTITUTION",
+                "GROUP"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AdminUserListItemDto"
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}": {
+      "get": {
+        "operationId": "AdminController_getUser",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/admin/users/{id}/role": {
       "patch": {
-        "operationId": "AdminController_updateRole",
+        "operationId": "AdminController_changeRole",
         "parameters": [
           {
             "name": "id",
@@ -1979,7 +2164,436 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UpdateUserRoleResponseDto"
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/suspend": {
+      "post": {
+        "operationId": "AdminController_suspend",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspendUserDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/reactivate": {
+      "post": {
+        "operationId": "AdminController_reactivate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/verification": {
+      "post": {
+        "operationId": "AdminController_grantVerification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantVerificationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/verification/revoke": {
+      "post": {
+        "operationId": "AdminController_revokeVerification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/account-type-requests": {
+      "get": {
+        "operationId": "AdminController_listAccountTypeRequests",
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Cursor opaco devuelto por la página anterior.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AdminUserListItemDto"
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/account-type/approve": {
+      "post": {
+        "operationId": "AdminController_approveAccountType",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/account-type/reject": {
+      "post": {
+        "operationId": "AdminController_rejectAccountType",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin/audit": {
+      "get": {
+        "operationId": "AdminController_listAudit",
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Cursor opaco devuelto por la página anterior.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "actorId",
+            "required": false,
+            "in": "query",
+            "description": "Solo acciones de este admin.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetId",
+            "required": false,
+            "in": "query",
+            "description": "Solo acciones sobre este objetivo (p. ej. un usuario).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "USER_ROLE_CHANGED",
+                "USER_SUSPENDED",
+                "USER_REACTIVATED",
+                "USER_VERIFIED",
+                "USER_UNVERIFIED",
+                "ACCOUNT_TYPE_APPROVED",
+                "ACCOUNT_TYPE_REJECTED"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AdminAuditEntryDto"
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -2083,6 +2697,23 @@
           "isPublic": {
             "type": "boolean"
           },
+          "accountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true,
+            "description": "Tipo de usuario (etiqueta pública del perfil y color del verificado). `null` = sin tipo. Un tipo que espera aprobación del admin no aparece aquí hasta aprobarse."
+          },
+          "isVerified": {
+            "type": "boolean",
+            "description": "Tiene un verificado vigente (suscripción o regalo del admin)."
+          },
           "postsCount": {
             "type": "number",
             "description": "Publicaciones (`kind: MEDIA`) del usuario. Visible también en la vista limitada de un perfil privado: dice cuánto hay, no qué hay."
@@ -2117,10 +2748,22 @@
             "type": "string",
             "enum": [
               "USER",
-              "TEACHER",
               "ADMIN",
               "SUPPORT"
             ]
+          },
+          "requestedAccountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true,
+            "description": "Tipo pedido que espera aprobación del admin (`TEACHER`, `DIRECTIVE`, `INSTITUTION`). `null` si no hay solicitud pendiente."
           }
         },
         "required": [
@@ -2130,6 +2773,8 @@
           "avatarUrl",
           "bannerUrl",
           "isPublic",
+          "accountType",
+          "isVerified",
           "postsCount",
           "notesCount",
           "followersCount",
@@ -2137,7 +2782,8 @@
           "viewerFollows",
           "followsViewer",
           "email",
-          "role"
+          "role",
+          "requestedAccountType"
         ]
       },
       "FeedSettingsDto": {
@@ -2184,6 +2830,27 @@
             "$ref": "#/components/schemas/FeedSettingsDto"
           }
         }
+      },
+      "ChooseAccountTypeDto": {
+        "type": "object",
+        "properties": {
+          "accountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true,
+            "description": "Tipo elegido. `TEACHER`, `DIRECTIVE` e `INSTITUTION` quedan como solicitud hasta que un admin los apruebe; el resto se aplica al instante. `null` quita el tipo."
+          }
+        },
+        "required": [
+          "accountType"
+        ]
       },
       "PresignAvatarDto": {
         "type": "object",
@@ -2259,6 +2926,23 @@
           "isPublic": {
             "type": "boolean"
           },
+          "accountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true,
+            "description": "Tipo de usuario (etiqueta pública del perfil y color del verificado). `null` = sin tipo. Un tipo que espera aprobación del admin no aparece aquí hasta aprobarse."
+          },
+          "isVerified": {
+            "type": "boolean",
+            "description": "Tiene un verificado vigente (suscripción o regalo del admin)."
+          },
           "postsCount": {
             "type": "number",
             "description": "Publicaciones (`kind: MEDIA`) del usuario. Visible también en la vista limitada de un perfil privado: dice cuánto hay, no qué hay."
@@ -2294,6 +2978,8 @@
           "avatarUrl",
           "bannerUrl",
           "isPublic",
+          "accountType",
+          "isVerified",
           "postsCount",
           "notesCount",
           "followersCount",
@@ -3270,25 +3956,7 @@
           "loggedOut"
         ]
       },
-      "UpdateUserRoleDto": {
-        "type": "object",
-        "properties": {
-          "role": {
-            "type": "string",
-            "enum": [
-              "USER",
-              "TEACHER",
-              "ADMIN",
-              "SUPPORT"
-            ],
-            "example": "TEACHER"
-          }
-        },
-        "required": [
-          "role"
-        ]
-      },
-      "UpdateUserRoleResponseDto": {
+      "AdminUserListItemDto": {
         "type": "object",
         "properties": {
           "id": {
@@ -3297,20 +3965,411 @@
           "username": {
             "type": "string"
           },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "cedula": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
           "role": {
             "type": "string",
             "enum": [
               "USER",
-              "TEACHER",
               "ADMIN",
               "SUPPORT"
             ]
+          },
+          "accountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true
+          },
+          "requestedAccountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true
+          },
+          "accountTypeRequestedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "BANNED"
+            ],
+            "description": "Estado efectivo: una suspensión vencida se devuelve como `ACTIVE`."
+          },
+          "suspendedUntil": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "statusReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "isVerified": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "Última actividad con sesión (precisión de 5 minutos)."
           }
         },
         "required": [
           "id",
           "username",
+          "name",
+          "email",
+          "cedula",
+          "avatarUrl",
+          "role",
+          "accountType",
+          "requestedAccountType",
+          "accountTypeRequestedAt",
+          "status",
+          "suspendedUntil",
+          "statusReason",
+          "isVerified",
+          "createdAt",
+          "lastSeenAt"
+        ]
+      },
+      "AdminVerificationDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "SUBSCRIPTION",
+              "ADMIN_GRANT"
+            ]
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "grantedById": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "source",
+          "startsAt",
+          "expiresAt",
+          "grantedById"
+        ]
+      },
+      "AdminUserDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "cedula": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "ADMIN",
+              "SUPPORT"
+            ]
+          },
+          "accountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true
+          },
+          "requestedAccountType": {
+            "type": "string",
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "DIRECTIVE",
+              "COLLECTIVE",
+              "INSTITUTION",
+              "GROUP"
+            ],
+            "nullable": true
+          },
+          "accountTypeRequestedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "BANNED"
+            ],
+            "description": "Estado efectivo: una suspensión vencida se devuelve como `ACTIVE`."
+          },
+          "suspendedUntil": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "statusReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "isVerified": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "Última actividad con sesión (precisión de 5 minutos)."
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true
+          },
+          "isPublic": {
+            "type": "boolean"
+          },
+          "verification": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminVerificationDto"
+              }
+            ]
+          },
+          "postsCount": {
+            "type": "number"
+          },
+          "notesCount": {
+            "type": "number"
+          },
+          "followersCount": {
+            "type": "number"
+          },
+          "followingCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "email",
+          "cedula",
+          "avatarUrl",
+          "role",
+          "accountType",
+          "requestedAccountType",
+          "accountTypeRequestedAt",
+          "status",
+          "suspendedUntil",
+          "statusReason",
+          "isVerified",
+          "createdAt",
+          "lastSeenAt",
+          "bio",
+          "isPublic",
+          "verification",
+          "postsCount",
+          "notesCount",
+          "followersCount",
+          "followingCount"
+        ]
+      },
+      "UpdateUserRoleDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "ADMIN",
+              "SUPPORT"
+            ],
+            "example": "SUPPORT"
+          }
+        },
+        "required": [
           "role"
+        ]
+      },
+      "SuspendUserDto": {
+        "type": "object",
+        "properties": {
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Fin de la suspensión; debe ser futura. Al llegar, la cuenta vuelve sola."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Motivo; el usuario lo ve al intentar entrar."
+          }
+        },
+        "required": [
+          "until",
+          "reason"
+        ]
+      },
+      "AdminReasonDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "GrantVerificationDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Vencimiento; debe ser futuro."
+          }
+        },
+        "required": [
+          "expiresAt"
+        ]
+      },
+      "AdminAuditEntryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": "string"
+          },
+          "actorUsername": {
+            "type": "string",
+            "nullable": true,
+            "description": "`username` actual del actor; `null` si la cuenta ya no existe."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "USER_ROLE_CHANGED",
+              "USER_SUSPENDED",
+              "USER_REACTIVATED",
+              "USER_VERIFIED",
+              "USER_UNVERIFIED",
+              "ACCOUNT_TYPE_APPROVED",
+              "ACCOUNT_TYPE_REJECTED"
+            ]
+          },
+          "targetType": {
+            "type": "string",
+            "example": "USER"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetUsername": {
+            "type": "string",
+            "nullable": true,
+            "description": "`username` actual del objetivo cuando es un usuario."
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "metadata": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Antes/después de la acción, p. ej. `{ from: \"USER\", to: \"SUPPORT\" }`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "actorId",
+          "actorUsername",
+          "action",
+          "targetType",
+          "targetId",
+          "targetUsername",
+          "reason",
+          "metadata",
+          "createdAt"
         ]
       }
     }

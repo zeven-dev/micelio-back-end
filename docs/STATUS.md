@@ -105,6 +105,42 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ## Entradas
 
+### 2026-12-04 — Etapa 1 del admin: usuarios, verificado y auditoría (tarea, back-end)
+- **Contexto:** alcance y decisiones del dueño en el análisis del módulo admin
+  (https://claude.ai/artifact/Rj7wR1YPtHUVazxofMnj54): etapas, permisos, modelo y preguntas.
+- **Listo:**
+  - **Roles vs. tipos** (decisión del dueño): `Role` = `USER|ADMIN|SUPPORT` (permisos);
+    `AccountType` = `STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|GROUP` (identidad
+    pública, un tipo por cuenta). Migración `20261204234500_admin_stage1_accounts` **migra
+    datos** (`role TEACHER` → `USER` + `accountType TEACHER`) antes de recrear el enum;
+    verificada contra Postgres real con un profesor sembrado y sin drift
+    (`prisma migrate diff --exit-code`).
+  - **Tipo de usuario**: `PATCH /api/users/me/account-type`; `TEACHER`, `DIRECTIVE` e
+    `INSTITUTION` esperan aprobación en `requestedAccountType`. `UserPublic` gana `accountType`
+    e `isVerified`; `Me` gana `requestedAccountType`.
+  - **Sesiones**: `tokenVersion` en `User` y `tv` en los JWT; `validate-session.ts` relee estado,
+    versión y **rol** de la base en cada petición y refresh (antes el rol venía del token). Login
+    rechaza cuentas suspendidas/dadas de baja con `403` + `code` después de la contraseña.
+  - **Panel** (`src/admin`): listado con búsqueda (nombre, username, correo, cédula exacta) y
+    filtros, ficha, cambio de rol, suspensión/reactivación, regalo y revocación de verificado,
+    cola de solicitudes de tipo, auditoría. Todo solo ADMIN, todo auditado.
+  - `HttpExceptionFilter` copia `code`/`details` al envelope (mismo cambio, con las mismas
+    líneas, que la rama del flujo de cuenta para que el merge sea trivial).
+  - Verificado: lint, build, **15 suites / 229 tests** (38 nuevos), `api:export`, y prueba de
+    punta a punta contra el API real (registro, búsqueda por cédula, 403 a no-admin, solicitud y
+    aprobación de tipo, verificado visible en el perfil público, suspensión que invalida el token
+    viejo con 401 y da 403 `ACCOUNT_SUSPENDED` con motivo y fecha en el login, reactivación,
+    400 al cambiarse el propio rol, auditoría con usernames).
+- **Falta:** clientes (panel web, check de verificado con color por tipo en web y app, elegir
+  tipo en el perfil). Etapa 2 (reportes, ocultar, baja definitiva, `SupportGrant`). Cobro del
+  verificado (depende de pagos).
+- **Necesito:** confirmar el nombre del tipo `GROUP` (choca con los grupos de la Fase 10) y la
+  anonimización a 30 días de la baja definitiva (etapa 2).
+- **Coordinación:** la rama del flujo de cuenta (`claude/project-thread-m03f63`) agrega
+  `emailVerifiedAt`/`EmailCode` y llamará a `UserAccountsService.bumpTokenVersion` al cambiar la
+  contraseña. Quien fusione segundo rehace su migración sobre `main` si `schema.prisma` choca.
+- **Sigue:** clientes de la etapa 1 (`npm run sync:api` en web y app).
+
 ### 2026-09-07 — Fase 4.6: notas (cierre de fase, back-end)
 - **Listo:**
   - **Esquema**: `PostKind (MEDIA|NOTE)`, `PostBlockType (PARAGRAPH|HEADING|QUOTE|IMAGE)`,
