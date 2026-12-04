@@ -182,5 +182,88 @@ describe('AuthService', () => {
 
       expect(result.accessToken).toBe('signed-token');
     });
+
+    describe('account status (etapa 1 del admin)', () => {
+      const activeUser = async (overrides: Record<string, unknown> = {}) => ({
+        id: '1',
+        email: 'user@example.com',
+        passwordHash: await bcrypt.hash('correct-password', 4),
+        name: null,
+        role: 'USER',
+        status: 'ACTIVE',
+        suspendedUntil: null,
+        statusReason: null,
+        tokenVersion: 3,
+        ...overrides,
+      });
+
+      it('rejects a suspended account with 403 ACCOUNT_SUSPENDED, reason and date', async () => {
+        const until = new Date(Date.now() + 86_400_000);
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: until,
+            statusReason: 'spam',
+          })) as any,
+        );
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'correct-password' }),
+        ).rejects.toMatchObject({
+          status: 403,
+          response: {
+            code: 'ACCOUNT_SUSPENDED',
+            details: { until: until.toISOString(), reason: 'spam' },
+          },
+        });
+      });
+
+      it('does not reveal the status when the password is wrong', async () => {
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: new Date(Date.now() + 86_400_000),
+          })) as any,
+        );
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'wrong-password' }),
+        ).rejects.toBeInstanceOf(UnauthorizedException);
+      });
+
+      it('lets in an account whose suspension already ended', async () => {
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: new Date(Date.now() - 1000),
+          })) as any,
+        );
+
+        const result = await authService.login({
+          email: 'user@example.com',
+          password: 'correct-password',
+        });
+        expect(result.accessToken).toBe('signed-token');
+      });
+
+      it('rejects a banned account with 403 ACCOUNT_BANNED', async () => {
+        usersService.findByEmail.mockResolvedValue((await activeUser({ status: 'BANNED' })) as any);
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'correct-password' }),
+        ).rejects.toMatchObject({ status: 403, response: { code: 'ACCOUNT_BANNED' } });
+      });
+
+      it('signs the current tokenVersion into both tokens as `tv`', async () => {
+        usersService.findByEmail.mockResolvedValue((await activeUser()) as any);
+
+        await authService.login({ email: 'user@example.com', password: 'correct-password' });
+
+        expect(jwtService.signAsync).toHaveBeenCalledTimes(2);
+        for (const [payload] of jwtService.signAsync.mock.calls) {
+          expect(payload).toMatchObject({ sub: '1', tv: 3 });
+        }
+      });
+    });
   });
 });

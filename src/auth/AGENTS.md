@@ -26,11 +26,20 @@ devolver una forma anterior al contrato — ver "Procesos eliminados" en `docs/P
 ## Reglas del módulo
 - El access token vive poco y nunca se persiste en el servidor; el refresh nunca viaja en
   respuestas JSON para la web (solo cookie httpOnly) pero sí para móvil.
-- El `JwtPayload`/`AuthenticatedUser` incluye `role` desde la Fase 0 (para que `RolesGuard` no
-  necesite consultar la base de datos por request). Un cambio de rol se ve reflejado en el
-  siguiente refresh, no de forma instantánea.
+- El `JwtPayload` incluye `role` desde la Fase 0, pero desde la etapa 1 del admin
+  `AuthenticatedUser.role` sale de la base en cada petición: un cambio de rol surte efecto al
+  instante (ver la sección final).
 - `RolesGuard` se registra en `auth.module.ts` como segundo `APP_GUARD`, justo después de
   `JwtAuthGuard` (ver `src/common/AGENTS.md`).
 - Todo cambio de contrato aquí afecta a los DOS clientes (web y app): anotar en
   `docs/PROCESSES.md` y avisar en la descripción de la tarea.
 - Cambios de credenciales/campos de registro exigen actualizar `docs/DATA-MODEL.md`.
+
+## Estado de cuenta y `tokenVersion` (etapa 1 del admin, 2026-12-04)
+- Access y refresh llevan `tv` = `User.tokenVersion`. `strategies/validate-session.ts` lo compara
+  con la base en **cada** petición y en cada refresh (`401` si no coincide; ausente = `0`), y lee
+  el rol de la base, no del token.
+- `utils/account-access.util.ts` (`assertAccountUsable`) rechaza cuentas suspendidas (vigentes) o
+  dadas de baja con `403` y `code` `ACCOUNT_SUSPENDED`/`ACCOUNT_BANNED`. En el login va
+  **después** de la contraseña y antes de emitir tokens.
+- Para cerrar todas las sesiones de alguien: `UserAccountsService.bumpTokenVersion(userId)`.
