@@ -170,6 +170,15 @@ export class UsersService {
     return this.prisma.user.create({ data });
   }
 
+  /** El dueño probó que el correo es suyo (código de verificación o de restablecimiento). */
+  markEmailVerified(id: string) {
+    return this.prisma.user.update({ where: { id }, data: { emailVerifiedAt: new Date() } });
+  }
+
+  updatePasswordHash(id: string, passwordHash: string) {
+    return this.prisma.user.update({ where: { id }, data: { passwordHash } });
+  }
+
   updateRole(id: string, role: Role) {
     return this.prisma.user.update({ where: { id }, data: { role } });
   }

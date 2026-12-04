@@ -28,6 +28,7 @@ Cuenta de la aplicación e identidad social (Fase 0: registro con cédula/userna
 | avatarKey | string? | key en S3; se sube vía `PATCH /api/users/me/avatar` (multipart) |
 | bannerKey | string? | Fase 4.5 — portada de la cabecera de perfil; mismo camino presign + confirm que el avatar (`banners/{userId}/{uuid}.ext`), y `DELETE /api/users/me/banner` la quita |
 | isPublic | boolean @default(`false`) | perfiles privados por defecto |
+| emailVerifiedAt | datetime? | 2026-12-04 — correo confirmado con código. Nulo = sin confirmar: `login` responde `403 EMAIL_NOT_VERIFIED`. Las filas anteriores quedan nulas a propósito (confirman en su próximo login) |
 | feedLayout | enum `FeedLayout` @default(`GRID`) | Fase 2 — ver "Ajustes de feed en User" |
 | feedColumns | int @default(`3`) | Fase 2 — 1–6 |
 | feedGap | int @default(`2`) | Fase 2 — índice 0–5 de la escala de espaciado |
@@ -52,6 +53,25 @@ que son deterministas y únicos:
 Ningún flujo actual vuelve a capturar la cédula (`PATCH /api/users/me` no la acepta). Si alguna
 base productiva llega a tener filas `PENDIENTE-*`, hace falta un flujo de recaptura — hoy no
 existe porque no hay despliegue.
+
+### EmailCode (`email_codes`) — 2026-12-04
+Código de un solo uso enviado por correo. Propiedad de `auth` (`EmailCodesService`).
+
+| Campo | Tipo | Notas |
+| --- | --- | --- |
+| id | uuid PK | |
+| userId | FK → User (cascade) | |
+| purpose | enum `EmailCodePurpose` | `EMAIL_VERIFICATION \| PASSWORD_RESET` |
+| codeHash | string | HMAC-SHA256 de `userId:code` con `JWT_REFRESH_SECRET`; el código en claro nunca se guarda |
+| expiresAt | datetime | creación + 15 min |
+| attempts | int @default(0) | intentos fallidos; con 5 el código deja de servir |
+| consumedAt | datetime? | usado, o invalidado al emitir uno nuevo del mismo propósito |
+| createdAt | datetime | también marca la espera de 60 s entre envíos |
+
+Índice `(userId, purpose, createdAt)`: siempre se lee el más reciente de un usuario y propósito.
+Por qué una tabla y no columnas en `User`: hay dos propósitos con vida independiente y hace
+falta contar intentos y esperas; además las filas viejas no ensucian la cuenta. Migración:
+`add_email_verification_codes`.
 
 ### Enum Role (Fase 0)
 `USER | TEACHER | ADMIN | SUPPORT`. Viaja en el JWT (access y refresh) para que `RolesGuard`
@@ -378,3 +398,4 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 | 2026-09-01 | Fase 2 implementada: `Post` (tags con índice GIN, `position`), `PostMedia` (`Restrict` sobre `FileAsset`, `width`/`height` declarados por el cliente) y ajustes de feed en `User` (`feedLayout`/`feedColumns`/`feedGap`); migración `20260901120000_add_posts_and_feed_settings` | Cierre de la Fase 2 del `ROADMAP.md` |
 | 2026-09-02 | `FileAsset` gana `width`/`height` (opcionales, declaradas por el cliente al confirmar); las publicaciones las heredan y `PostMedia.width/height` queda como override; migración `20260902000000_add_file_asset_dimensions` | Decisión del dueño: medir al subir a la biblioteca para que web y app pinten igual el mismo archivo |
 | 2026-09-02 | Fase 3: `Follow` (con `isFavorite`, único por par y cascade a `User`); migración `20260902100000_add_follows` | Grafo social, favoritos y la regla de visibilidad por follow mutuo |
+| 2026-12-04 | `User.emailVerifiedAt`; tabla `EmailCode` + enum `EmailCodePurpose`; migración `add_email_verification_codes` | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar contraseña |

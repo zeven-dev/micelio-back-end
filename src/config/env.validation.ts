@@ -19,6 +19,21 @@ export const envValidationSchema = Joi.object({
   UPLOAD_MAX_AVATAR_MB: Joi.number().positive().default(5),
   UPLOAD_MAX_BANNER_MB: Joi.number().positive().default(10),
 
+  // Correo transaccional (Brevo). Sin clave fuera de producción, el correo se escribe en el log.
+  BREVO_API_KEY: Joi.string().when('NODE_ENV', {
+    is: 'production',
+    then: Joi.required(),
+    otherwise: Joi.optional().allow(''),
+  }),
+  MAIL_FROM: Joi.string()
+    .email()
+    .when('NODE_ENV', {
+      is: 'production',
+      then: Joi.required(),
+      otherwise: Joi.optional().allow(''),
+    }),
+  MAIL_FROM_NAME: Joi.string().default('Micelio'),
+
   AWS_REGION: Joi.string().required(),
   AWS_S3_BUCKET: Joi.string().required(),
   AWS_ACCESS_KEY_ID: Joi.string().required(),

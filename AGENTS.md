@@ -90,6 +90,7 @@ sincronizadas.
 | `src/files` | Subida/listado/borrado de archivos dentro de carpetas | [`src/files/AGENTS.md`](src/files/AGENTS.md) |
 | `src/posts` | Publicaciones, etiquetas, feed propio y home feed | [`src/posts/AGENTS.md`](src/posts/AGENTS.md) |
 | `src/social` | Follows, favoritos y la regla de visibilidad | [`src/social/AGENTS.md`](src/social/AGENTS.md) |
+| `src/mail` | Correo transaccional (Brevo; consola en desarrollo) detrás de `MailService` | [`src/mail/AGENTS.md`](src/mail/AGENTS.md) |
 | `src/storage` | Abstracción de almacenamiento (interfaz + S3) | [`src/storage/AGENTS.md`](src/storage/AGENTS.md) |
 | `src/prisma` | Cliente Prisma como módulo global | [`src/prisma/AGENTS.md`](src/prisma/AGENTS.md) |
 | `src/common` | Filtros, interceptores, guards y decoradores transversales | [`src/common/AGENTS.md`](src/common/AGENTS.md) |

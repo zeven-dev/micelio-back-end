@@ -27,6 +27,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
         : ((exceptionResponse as { message?: string | string[] })?.message ?? exception.message)
       : 'Internal server error';
 
+    // `code` (y `details`) opcionales: un identificador estable para que los clientes
+    // distingan errores del mismo status sin leer el texto (p. ej. `EMAIL_NOT_VERIFIED`).
+    const { code, details } =
+      exceptionResponse !== null && typeof exceptionResponse === 'object'
+        ? (exceptionResponse as { code?: string; details?: unknown })
+        : {};
+
     if (!isHttpException) {
       this.logger.error(exception instanceof Error ? exception.stack : exception);
     }
@@ -37,6 +44,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
       path: request.url,
       timestamp: new Date().toISOString(),
       message,
+      ...(code !== undefined ? { code } : {}),
+      ...(details !== undefined ? { details } : {}),
     });
   }
 }

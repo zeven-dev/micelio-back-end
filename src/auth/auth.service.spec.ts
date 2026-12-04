@@ -1,15 +1,22 @@
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
+import { EmailCodesService } from './email-codes.service';
 
 describe('AuthService', () => {
   let authService: AuthService;
   let usersService: jest.Mocked<UsersService>;
   let jwtService: jest.Mocked<JwtService>;
+  let emailCodes: jest.Mocked<EmailCodesService>;
 
   const configValues: Record<string, unknown> = {
     'jwt.accessSecret': 'access-secret',
@@ -26,7 +33,14 @@ describe('AuthService', () => {
       findByCedula: jest.fn(),
       findById: jest.fn(),
       create: jest.fn(),
+      markEmailVerified: jest.fn(),
+      updatePasswordHash: jest.fn(),
     } as unknown as jest.Mocked<UsersService>;
+
+    emailCodes = {
+      issue: jest.fn().mockResolvedValue(true),
+      consume: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<EmailCodesService>;
 
     jwtService = {
       signAsync: jest.fn().mockResolvedValue('signed-token'),
@@ -36,7 +50,7 @@ describe('AuthService', () => {
       get: jest.fn((key: string) => configValues[key]),
     } as unknown as ConfigService;
 
-    authService = new AuthService(usersService, jwtService, configService);
+    authService = new AuthService(usersService, jwtService, configService, emailCodes);
   });
 
   const validRegisterDto = {
@@ -81,7 +95,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('creates the user with a hashed password and returns tokens', async () => {
+    it('creates the user, sends a verification code and does not log in', async () => {
       usersService.findByEmail.mockResolvedValue(null);
       usersService.findByUsername.mockResolvedValue(null);
       usersService.findByCedula.mockResolvedValue(null);
@@ -98,9 +112,12 @@ describe('AuthService', () => {
       expect(usersService.create).toHaveBeenCalledWith(
         expect.objectContaining({ email: 'new@example.com', username: 'ada.lovelace' }),
       );
-      expect(result.accessToken).toBe('signed-token');
-      expect(result.refreshToken).toBe('signed-token');
-      expect(result.user.email).toBe('new@example.com');
+      expect(emailCodes.issue).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        'EMAIL_VERIFICATION',
+      );
+      expect(result).toEqual({ email: 'new@example.com', verificationRequired: true });
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
     });
 
     // Carrera real: las pre-consultas pasan y otro registro se cuela antes del insert,
@@ -165,6 +182,47 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
+    it('rejects an unconfirmed email with EMAIL_NOT_VERIFIED and sends a code', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findByEmail.mockResolvedValue({
+        id: '1',
+        email: 'user@example.com',
+        passwordHash,
+        name: null,
+        role: 'USER',
+        emailVerifiedAt: null,
+      } as any);
+
+      const attempt = authService.login({
+        email: 'user@example.com',
+        password: 'correct-password',
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'EMAIL_NOT_VERIFIED' }),
+      });
+      expect(emailCodes.issue).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        'EMAIL_VERIFICATION',
+      );
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('does not send a code when the password is wrong', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findByEmail.mockResolvedValue({
+        id: '1',
+        passwordHash,
+        emailVerifiedAt: null,
+      } as any);
+
+      await expect(
+        authService.login({ email: 'user@example.com', password: 'wrong-password' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(emailCodes.issue).not.toHaveBeenCalled();
+    });
+
     it('returns tokens when the credentials are valid', async () => {
       const passwordHash = await bcrypt.hash('correct-password', 4);
       usersService.findByEmail.mockResolvedValue({
@@ -173,6 +231,7 @@ describe('AuthService', () => {
         passwordHash,
         name: null,
         role: 'USER',
+        emailVerifiedAt: new Date(),
       } as any);
 
       const result = await authService.login({
@@ -180,6 +239,152 @@ describe('AuthService', () => {
         password: 'correct-password',
       });
 
+      expect(result.accessToken).toBe('signed-token');
+    });
+  });
+
+  describe('verifyEmail', () => {
+    const unverified = {
+      id: '1',
+      email: 'user@example.com',
+      name: null,
+      role: 'USER',
+      emailVerifiedAt: null,
+    };
+
+    it('consumes the code, marks the email verified and returns tokens', async () => {
+      usersService.findByEmail.mockResolvedValue(unverified as any);
+
+      const result = await authService.verifyEmail({ email: 'user@example.com', code: '123456' });
+
+      expect(emailCodes.consume).toHaveBeenCalledWith('1', 'EMAIL_VERIFICATION', '123456');
+      expect(usersService.markEmailVerified).toHaveBeenCalledWith('1');
+      expect(result.accessToken).toBe('signed-token');
+    });
+
+    it('does not mark the email when the code is rejected', async () => {
+      usersService.findByEmail.mockResolvedValue(unverified as any);
+      emailCodes.consume.mockRejectedValue(new BadRequestException());
+
+      await expect(
+        authService.verifyEmail({ email: 'user@example.com', code: '000000' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(usersService.markEmailVerified).not.toHaveBeenCalled();
+    });
+
+    it('refuses to hand out a session for an already confirmed email', async () => {
+      usersService.findByEmail.mockResolvedValue({
+        ...unverified,
+        emailVerifiedAt: new Date(),
+      } as any);
+
+      await expect(
+        authService.verifyEmail({ email: 'user@example.com', code: '123456' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('gives the same 400 for an unknown email', async () => {
+      usersService.findByEmail.mockResolvedValue(null);
+
+      await expect(
+        authService.verifyEmail({ email: 'nobody@example.com', code: '123456' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('resendVerification and forgotPassword', () => {
+    it('stay silent for unknown emails', async () => {
+      usersService.findByEmail.mockResolvedValue(null);
+
+      await authService.resendVerification('nobody@example.com');
+      await authService.forgotPassword('nobody@example.com');
+
+      expect(emailCodes.issue).not.toHaveBeenCalled();
+    });
+
+    it('does not resend a verification code to a confirmed email', async () => {
+      usersService.findByEmail.mockResolvedValue({ id: '1', emailVerifiedAt: new Date() } as any);
+
+      await authService.resendVerification('user@example.com');
+
+      expect(emailCodes.issue).not.toHaveBeenCalled();
+    });
+
+    it('sends a reset code to an existing account', async () => {
+      usersService.findByEmail.mockResolvedValue({ id: '1', email: 'user@example.com' } as any);
+
+      await authService.forgotPassword('user@example.com');
+
+      expect(emailCodes.issue).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        'PASSWORD_RESET',
+      );
+    });
+  });
+
+  describe('resetPassword', () => {
+    it('stores the new hash and confirms the email', async () => {
+      usersService.findByEmail.mockResolvedValue({ id: '1', emailVerifiedAt: null } as any);
+
+      await authService.resetPassword({
+        email: 'user@example.com',
+        code: '123456',
+        newPassword: 'new-password-1',
+      });
+
+      expect(emailCodes.consume).toHaveBeenCalledWith('1', 'PASSWORD_RESET', '123456');
+      const [, hash] = usersService.updatePasswordHash.mock.calls[0];
+      await expect(bcrypt.compare('new-password-1', hash)).resolves.toBe(true);
+      expect(usersService.markEmailVerified).toHaveBeenCalledWith('1');
+    });
+
+    it('does not touch the password when the code is rejected', async () => {
+      usersService.findByEmail.mockResolvedValue({ id: '1' } as any);
+      emailCodes.consume.mockRejectedValue(new BadRequestException());
+
+      await expect(
+        authService.resetPassword({
+          email: 'user@example.com',
+          code: '000000',
+          newPassword: 'x'.repeat(8),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(usersService.updatePasswordHash).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('changePassword', () => {
+    it('requires the current password', async () => {
+      usersService.findById.mockResolvedValue({
+        id: '1',
+        passwordHash: await bcrypt.hash('current-pass', 4),
+      } as any);
+
+      await expect(
+        authService.changePassword('1', {
+          currentPassword: 'wrong',
+          newPassword: 'new-password-1',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(usersService.updatePasswordHash).not.toHaveBeenCalled();
+    });
+
+    it('stores the new hash and returns fresh tokens', async () => {
+      usersService.findById.mockResolvedValue({
+        id: '1',
+        email: 'user@example.com',
+        name: null,
+        role: 'USER',
+        passwordHash: await bcrypt.hash('current-pass', 4),
+      } as any);
+
+      const result = await authService.changePassword('1', {
+        currentPassword: 'current-pass',
+        newPassword: 'new-password-1',
+      });
+
+      expect(usersService.updatePasswordHash).toHaveBeenCalledWith('1', expect.any(String));
       expect(result.accessToken).toBe('signed-token');
     });
   });

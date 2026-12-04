@@ -1,11 +1,18 @@
-import { Body, Controller, Headers, Post, Res, UseGuards } from '@nestjs/common';
-import { ApiCreatedResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Headers, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { ALL_ROLES, Roles } from '../common/decorators/roles.decorator';
 import { AuthService } from './auth.service';
 import { AuthResponseDto } from './dto/auth-response.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { EmailDto } from './dto/email.dto';
+import { OkResponseDto } from './dto/ok-response.dto';
+import { RegisterResponseDto } from './dto/register-response.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { VerifyEmailDto } from './dto/verify-email.dto';
 import { LoginDto } from './dto/login.dto';
 import { LogoutResponseDto } from './dto/logout-response.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -17,20 +24,82 @@ import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 const MOBILE_CLIENT_HEADER = 'x-client-type';
 const MOBILE_CLIENT_VALUE = 'mobile';
 
+// Endpoints que reciben o envían códigos: pocos intentos por IP y minuto, aparte del límite
+// por código (5 intentos) y de la espera de 60 s entre envíos de `EmailCodesService`.
+const CODE_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
+
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
-  @ApiCreatedResponse({ type: AuthResponseDto })
+  @Throttle(CODE_THROTTLE)
+  @ApiCreatedResponse({ type: RegisterResponseDto })
   @Post('register')
-  async register(
-    @Body() dto: RegisterDto,
+  register(@Body() dto: RegisterDto): Promise<RegisterResponseDto> {
+    return this.authService.register(dto);
+  }
+
+  /** Confirma el correo con el código e inicia sesión (misma respuesta que `login`). */
+  @Public()
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: AuthResponseDto })
+  @Post('verify-email')
+  async verifyEmail(
+    @Body() dto: VerifyEmailDto,
     @Res({ passthrough: true }) res: Response,
     @Headers(MOBILE_CLIENT_HEADER) clientType?: string,
   ) {
-    const { refreshToken, ...result } = await this.authService.register(dto);
+    const { refreshToken, ...result } = await this.authService.verifyEmail(dto);
+    res.cookie('refresh_token', refreshToken, this.authService.getRefreshCookieOptions());
+    return this.withMobileRefreshToken(result, refreshToken, clientType);
+  }
+
+  @Public()
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: OkResponseDto })
+  @Post('verify-email/resend')
+  async resendVerification(@Body() dto: EmailDto): Promise<OkResponseDto> {
+    await this.authService.resendVerification(dto.email);
+    return { ok: true };
+  }
+
+  @Public()
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: OkResponseDto })
+  @Post('password/forgot')
+  async forgotPassword(@Body() dto: EmailDto): Promise<OkResponseDto> {
+    await this.authService.forgotPassword(dto.email);
+    return { ok: true };
+  }
+
+  @Public()
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: OkResponseDto })
+  @Post('password/reset')
+  async resetPassword(@Body() dto: ResetPasswordDto): Promise<OkResponseDto> {
+    await this.authService.resetPassword(dto);
+    return { ok: true };
+  }
+
+  /** Cambio de contraseña desde ajustes. Devuelve tokens nuevos para la sesión actual. */
+  @Roles(...ALL_ROLES)
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: AuthResponseDto })
+  @Post('password/change')
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePasswordDto,
+    @Res({ passthrough: true }) res: Response,
+    @Headers(MOBILE_CLIENT_HEADER) clientType?: string,
+  ) {
+    const { refreshToken, ...result } = await this.authService.changePassword(user.id, dto);
     res.cookie('refresh_token', refreshToken, this.authService.getRefreshCookieOptions());
     return this.withMobileRefreshToken(result, refreshToken, clientType);
   }
