@@ -1,10 +1,22 @@
-import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, Role } from '@prisma/client';
+import { EmailCodePurpose, Prisma, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { UserAccountsService } from '../users/user-accounts.service';
 import { CreateUserData, UsersService } from '../users/users.service';
 import { AuthResponseDto } from './dto/auth-response.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { RegisterResponseDto } from './dto/register-response.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { VerifyEmailDto } from './dto/verify-email.dto';
+import { EmailCodesService } from './email-codes.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
@@ -26,9 +38,15 @@ export class AuthService {
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly emailCodes: EmailCodesService,
+    private readonly accounts: UserAccountsService,
   ) {}
 
-  async register(dto: RegisterDto): Promise<AuthResponseDto & { refreshToken: string }> {
+  /**
+   * Crea la cuenta y envía el código de verificación. No inicia sesión: el correo se confirma
+   * primero (`verifyEmail`), decisión del dueño del producto (2026-12-04).
+   */
+  async register(dto: RegisterDto): Promise<RegisterResponseDto> {
     const existingEmail = await this.usersService.findByEmail(dto.email);
     if (existingEmail) {
       throw new ConflictException(UNIQUE_FIELD_MESSAGES.email);
@@ -51,7 +69,8 @@ export class AuthService {
       cedula: dto.cedula,
     });
 
-    return this.buildAuthResponse(user);
+    await this.emailCodes.issue(user, EmailCodePurpose.EMAIL_VERIFICATION);
+    return { email: user.email, verificationRequired: true };
   }
 
   /**
@@ -92,7 +111,93 @@ export class AuthService {
     // Después de la contraseña (no revelar el estado a quien no la sabe) y antes de emitir tokens.
     assertAccountUsable(user);
 
+    // Correo sin confirmar: se reenvía un código, respetando la espera entre envíos, para que el cliente pase directo
+    // a la pantalla de verificación.
+    if (!user.emailVerifiedAt) {
+      await this.emailCodes.issue(user, EmailCodePurpose.EMAIL_VERIFICATION);
+      throw new ForbiddenException({
+        message: 'Confirma tu correo para entrar. Te enviamos un código.',
+        code: 'EMAIL_NOT_VERIFIED',
+      });
+    }
+
     return this.buildAuthResponse(user);
+  }
+
+  /** Confirma el correo con el código y, como el registro no inicia sesión, la inicia aquí. */
+  async verifyEmail(dto: VerifyEmailDto): Promise<AuthResponseDto & { refreshToken: string }> {
+    const user = await this.usersService.findByEmail(dto.email);
+    if (!user) {
+      throw new BadRequestException('El código no es válido o ya venció. Pide uno nuevo.');
+    }
+    // Un correo ya confirmado no vuelve a pedir código ni regala una sesión: se entra por `login`.
+    if (user.emailVerifiedAt) {
+      throw new BadRequestException('Este correo ya está confirmado. Inicia sesión.');
+    }
+    await this.emailCodes.consume(user.id, EmailCodePurpose.EMAIL_VERIFICATION, dto.code);
+    await this.usersService.markEmailVerified(user.id);
+    // Confirmar el correo no salta una suspensión: mismo corte que `login`.
+    assertAccountUsable(user);
+    return this.buildAuthResponse(user);
+  }
+
+  /** Responde igual exista o no el correo, para no revelar qué cuentas hay. */
+  async resendVerification(email: string): Promise<void> {
+    const user = await this.usersService.findByEmail(email);
+    if (user && !user.emailVerifiedAt) {
+      await this.emailCodes.issue(user, EmailCodePurpose.EMAIL_VERIFICATION);
+    }
+  }
+
+  /** Responde igual exista o no el correo, para no revelar qué cuentas hay. */
+  async forgotPassword(email: string): Promise<void> {
+    const user = await this.usersService.findByEmail(email);
+    if (user) {
+      await this.emailCodes.issue(user, EmailCodePurpose.PASSWORD_RESET);
+    }
+  }
+
+  /**
+   * Cambia la contraseña con el código de restablecimiento. Quien recibe el código demuestra que
+   * el correo es suyo, así que también lo da por confirmado. No inicia sesión: el cliente vuelve
+   * al login con la contraseña nueva.
+   */
+  async resetPassword(dto: ResetPasswordDto): Promise<void> {
+    const user = await this.usersService.findByEmail(dto.email);
+    if (!user) {
+      throw new BadRequestException('El código no es válido o ya venció. Pide uno nuevo.');
+    }
+    await this.emailCodes.consume(user.id, EmailCodePurpose.PASSWORD_RESET, dto.code);
+    await this.usersService.updatePasswordHash(
+      user.id,
+      await bcrypt.hash(dto.newPassword, SALT_ROUNDS),
+    );
+    if (!user.emailVerifiedAt) {
+      await this.usersService.markEmailVerified(user.id);
+    }
+    // Quien tenía la contraseña vieja pierde todas las sesiones abiertas.
+    await this.accounts.bumpTokenVersion(user.id);
+  }
+
+  /** Cambio desde ajustes: exige la contraseña actual y devuelve tokens nuevos para esta sesión. */
+  async changePassword(
+    userId: string,
+    dto: ChangePasswordDto,
+  ): Promise<AuthResponseDto & { refreshToken: string }> {
+    const user = await this.usersService.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException();
+    }
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new BadRequestException('La contraseña actual no es correcta');
+    }
+    await this.usersService.updatePasswordHash(
+      user.id,
+      await bcrypt.hash(dto.newPassword, SALT_ROUNDS),
+    );
+    // Cierra las demás sesiones; esta sigue con tokens emitidos con la versión nueva.
+    await this.accounts.bumpTokenVersion(user.id);
+    return this.buildAuthResponse({ ...user, tokenVersion: user.tokenVersion + 1 });
   }
 
   async refresh(user: AuthenticatedUser): Promise<AuthResponseDto & { refreshToken: string }> {

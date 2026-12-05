@@ -79,22 +79,31 @@ enum PostBlockType {
   IMAGE
 }
 
+/// Para qué sirve un código de un solo uso enviado por correo.
+enum EmailCodePurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
-  cedula       String   @unique
-  username     String   @unique
-  role         Role     @default(USER)
-  bio          String?
-  avatarKey    String?
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  name            String?
+  cedula          String    @unique
+  username        String    @unique
+  role            Role      @default(USER)
+  bio             String?
+  avatarKey       String?
   // Portada de la cabecera de perfil (Fase 4.5). Columna y no `FileAsset`: la portada no es obra
   // del usuario ni vive en su biblioteca — mismo razonamiento que el avatar.
-  bannerKey    String?
-  isPublic     Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  bannerKey       String?
+  isPublic        Boolean   @default(false)
+  // Correo confirmado con código (etapa 1 de cuenta y seguridad). Nulo = sin confirmar: `login`
+  // no emite tokens hasta que se confirme. Ver `docs/DATA-MODEL.md`.
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   // Ajustes de presentación del feed propio (Fase 2). Viven en `User` y no en una tabla 1–1
   // porque siempre se leen junto al perfil (`UserPublic.feedSettings`) y nunca por separado.
@@ -122,6 +131,7 @@ model User {
   likes      Like[]
   savedPosts SavedPost[]
   comments   Comment[]
+  emailCodes EmailCode[]
 
   verifications        Verification[] @relation("VerificationUser")
   verificationsGranted Verification[] @relation("VerificationGrantedBy")
@@ -369,4 +379,24 @@ model Comment {
   // `postId` + `parentId` + orden `createdAt`. Un solo índice cubre ambas lecturas.
   @@index([postId, parentId, createdAt])
   @@map("comments")
+}
+
+/// Código de 6 dígitos enviado por correo (verificar correo o restablecer contraseña). Solo se
+/// guarda su hash; vence a los 15 minutos y admite 5 intentos. Pedir uno nuevo invalida los
+/// anteriores del mismo propósito. Propiedad del módulo `auth`.
+model EmailCode {
+  id         String           @id @default(uuid())
+  userId     String
+  purpose    EmailCodePurpose
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int              @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // El código vigente de un usuario para un propósito: el más reciente sin consumir.
+  @@index([userId, purpose, createdAt])
+  @@map("email_codes")
 }

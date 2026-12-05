@@ -416,6 +416,27 @@ Los cuatro campos sociales de `UserPublic` (`followersCount`, `followingCount`,
 `viewerFollows`, `followsViewer`) dejan de ser `0`/`false` desde esta fase, y la vista extendida
 de un perfil privado (con `bio` y `feedSettings`) se abre con **follow mutuo**.
 
+### Cuenta: verificación de correo y contraseñas (etapa 1 del flujo de usuario, 2026-12-04)
+
+Decisión del dueño: **sin correo confirmado no hay sesión**. El correo se confirma con un código
+de 6 dígitos que vence a los 15 minutos, admite 5 intentos y no se reenvía antes de 60 s. Las
+cuentas que ya existían quedan sin confirmar y lo confirman en su próximo login. El envío lo
+hace `MailService` (Brevo; en desarrollo sin `BREVO_API_KEY` el correo se escribe en el log).
+
+| Método y ruta | Auth | Body | Respuesta `data` |
+| --- | --- | --- | --- |
+| `POST /api/auth/register` | público | igual que antes | `201 { email, verificationRequired: true }` — **ya no devuelve tokens** ni pone cookie; envía el código |
+| `POST /api/auth/login` | público | igual que antes | como antes; si la contraseña es correcta pero el correo no está confirmado: `403`, `code: "EMAIL_NOT_VERIFIED"`, y se envía un código (respetando los 60 s) |
+| `POST /api/auth/verify-email` | público | `{ email, code }` | `200` + misma respuesta que `login` (cookie, y `refreshToken` en el body con `x-client-type: mobile`). `400` si el código no sirve (mismo mensaje para inexistente, vencido, sin intentos o incorrecto) o si el correo ya estaba confirmado |
+| `POST /api/auth/verify-email/resend` | público | `{ email }` | `200 { ok: true }` siempre (no revela si el correo existe) |
+| `POST /api/auth/password/forgot` | público | `{ email }` | `200 { ok: true }` siempre; envía un código `PASSWORD_RESET` si la cuenta existe |
+| `POST /api/auth/password/reset` | público | `{ email, code, newPassword }` | `200 { ok: true }`; también confirma el correo. No inicia sesión: el cliente vuelve al login |
+| `POST /api/auth/password/change` | sesión | `{ currentPassword, newPassword }` | `200` + misma respuesta que `login` (tokens nuevos). `400` si `currentPassword` no coincide |
+
+`newPassword`: 8–72 caracteres, igual que el registro. Los endpoints de código llevan
+throttling de 10 peticiones por minuto e IP. Cambiar o restablecer la contraseña sube `tokenVersion`: se cierran las
+demás sesiones (`password/change` devuelve tokens nuevos para la actual).
+
 ### Administración — etapa 1 (`/api/admin`, solo ADMIN)
 
 Todo el bloque es `@Roles(ADMIN)`; la delegación a SUPPORT llega en la etapa 2. Ids de ruta
@@ -581,3 +602,4 @@ Con `q` presente, después de filtrar por visibilidad:
 | 2026-09-02 | `confirm` de biblioteca acepta `width`/`height` opcionales y `FileAsset` los devuelve; `Post.media` los hereda del archivo y el cliente puede pisarlos al publicar | Decisión del dueño: medir al subir para que web y app pinten igual, con override por si un cliente recorta el medio |
 | 2026-09-02 | Fase 3: detalles de respuesta de los follows (idempotencia, 400 al auto-seguirse, 404 del favorito) y nota de implementación del feed v1 | Cerrar huecos que los clientes tendrían que adivinar |
 | 2026-12-04 | Etapa 1 del admin: `accountType`/`isVerified` en `UserPublic`; `role` sin `TEACHER` y `requestedAccountType` en `Me`; `PATCH /api/users/me/account-type`; bloque `/api/admin` (usuarios, rol, suspensión, verificado, solicitudes de tipo, auditoría); `code`/`details` en el envelope de error; `tv` en los JWT. `PATCH /admin/users/:id/role` ahora devuelve `AdminUserDetail` en vez de `{ id, username, role }` | Decisiones del dueño sobre roles, tipos, suspensión y verificado (análisis del módulo admin) |
+| 2026-12-04 | Cuenta: `register` deja de devolver tokens; `login` responde `403 EMAIL_NOT_VERIFIED`; nuevos `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`; `code`/`details` opcionales en el envelope de error | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar/cambiar contraseña |

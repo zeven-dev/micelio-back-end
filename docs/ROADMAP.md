@@ -140,6 +140,14 @@ de que se está construyendo una entidad paralela por accidente.
 - [x] **Specs**: creación/edición de notas (validación por tipo de bloque, límite de 100 bloques,
   derivación del `excerpt`, rechazo en `reorder`) en `src/posts/*.spec.ts`.
 
+## Cuenta y seguridad (etapa 1 del flujo del usuario normal, 2026-12-04)
+Plan: https://claude.ai/artifact/EagaSZ2k6rsDyVtf5ycoAE. Contrato en `API-CONTRACTS.md`.
+- [x] **Correo transaccional** (`src/mail`, Brevo) y **verificación de correo con código**,
+  obligatoria para iniciar sesión.
+- [x] **Recuperar y cambiar contraseña** con código por correo.
+- [x] **Cerrar las demás sesiones** al cambiar o restablecer la contraseña (`tokenVersion`).
+- [ ] Cambio de username cada 15 días, mensaje de cuenta suspendida, pantalla de ajustes.
+
 ## Fase 5 — Afinidad y ranking personalizado
 **Modelo: bloque D (Opus 5, corto) → bloque I (Sonnet 5).** Disparador 2: es matemática exacta
 —pesos, vida media de 90 días, decay-then-add, topes de boost— y un error de fórmula no lo atrapa

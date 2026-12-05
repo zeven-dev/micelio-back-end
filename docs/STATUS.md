@@ -18,6 +18,21 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-04 — Cuenta: verificación de correo y contraseñas (tarea, etapa 1 del flujo de usuario)
+- **Listo:** módulo `src/mail` (`MailService`: Brevo por HTTP, consola sin clave);
+  `EmailCodesService` y tabla `email_codes` en `auth`; `User.emailVerifiedAt`. `register` ya no
+  inicia sesión; `login` responde `403 EMAIL_NOT_VERIFIED` sin correo confirmado; endpoints
+  `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`.
+  `HttpExceptionFilter` copia `code`/`details` al envelope de error. Cambiar o restablecer la
+  contraseña cierra las demás sesiones (`bumpTokenVersion`, de la etapa 1 de admin). Specs nuevas en
+  `src/auth/*.spec.ts`; probado de punta a punta contra el servidor con Postgres local.
+- **Falta:** clientes web y app (pantallas de verificación,
+  recuperar y cambiar contraseña) tras `sync:api`.
+- **Necesito:** que el dueño ponga `BREVO_API_KEY`, `MAIL_FROM` y `MAIL_FROM_NAME` en el
+  entorno de producción, con el dominio autenticado en Brevo.
+- **Sigue:** `sync:api` en web y app y las pantallas del flujo. Plan completo:
+  https://claude.ai/artifact/EagaSZ2k6rsDyVtf5ycoAE
+
 ### 2026-09-03 — Deshacer el ciclo de tres módulos (tarea, refactor puro)
 - **Listo:** like/guardar/comentar movidos de `social` a `posts`
   (`src/posts/post-interactions.{service,controller}.ts` nuevos, DTOs movidos a `src/posts/dto/`).

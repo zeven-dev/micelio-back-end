@@ -23,6 +23,12 @@ export default () => ({
     // El banner pesa más que el avatar porque es una imagen ancha de cabecera, no una miniatura.
     maxBannerMb: parseInt(process.env.UPLOAD_MAX_BANNER_MB ?? '10', 10),
   },
+  // Correo transaccional. Sin `BREVO_API_KEY`, `MailModule` usa el modo consola (desarrollo).
+  mail: {
+    brevoApiKey: process.env.BREVO_API_KEY || undefined,
+    fromEmail: process.env.MAIL_FROM || 'no-reply@localhost',
+    fromName: process.env.MAIL_FROM_NAME ?? 'Micelio',
+  },
   s3: {
     region: process.env.AWS_REGION,
     bucket: process.env.AWS_S3_BUCKET,

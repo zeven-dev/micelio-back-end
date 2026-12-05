@@ -41,9 +41,10 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Disparador:** `POST /api/auth/register` (público)
 - **Pasos:** valida DTO (email, password, name, username, cedula) → verifica email, username y
   cedula libres → hashea contraseña (bcrypt) → crea User (`role` default `USER`, `isPublic`
-  default `false`) → emite access + refresh token (misma respuesta que login, forma sin cambios).
-- **Notas:** el refresh se entrega como cookie httpOnly (web) y también en el body (móvil). La
-  cédula nunca se devuelve en ninguna respuesta. Las tres verificaciones previas son solo para
+  default `false`, `emailVerifiedAt` nulo) → envía el código de verificación →
+  `{ email, verificationRequired: true }`. **No emite tokens** desde el 2026-12-04: la sesión
+  llega con `POST /api/auth/verify-email` (ver "Verificación de correo y contraseñas").
+- **Notas:** la cédula nunca se devuelve en ninguna respuesta. Las tres verificaciones previas son solo para
   dar el mensaje exacto por campo: entre consultar y insertar cabe otro registro, así que
   `createUserOrConflict` traduce además el `P2002` de Prisma (violación del índice único) al
   mismo `409` por campo. Sin eso, dos registros simultáneos con el mismo username daban `500`.
@@ -153,10 +154,27 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   Se devuelve **también** en la vista limitada de un perfil privado: dice cuánto hay, no qué hay.
   El ciclo `users` ↔ `posts` que introduce está documentado en `ARCHITECTURE.md` (desviación 5).
 
+### Verificación de correo y contraseñas (2026-12-04)
+- **Módulos:** `src/auth` (`EmailCodesService`, tabla `email_codes`), `src/mail` (`MailService`),
+  `src/users` (`markEmailVerified`, `updatePasswordHash`)
+- **Disparadores:** `POST /api/auth/verify-email`, `.../verify-email/resend`,
+  `.../password/forgot`, `.../password/reset`, `.../password/change`; además `register` y `login`
+  emiten códigos de verificación.
+- **Pasos:** emitir = si el último código del propósito tiene menos de 60 s no hace nada; si no,
+  invalida los vigentes, guarda el HMAC de uno nuevo (vence en 15 min) y lo envía con
+  `MailService`. Consumir = toma el más reciente sin usar; si venció, agotó 5 intentos o no
+  coincide responde `400` con un solo mensaje (y suma un intento si no coincidía); si coincide,
+  lo marca usado. `verify-email` confirma el correo e inicia sesión; `password/reset` cambia el
+  hash y confirma el correo; `password/change` exige la contraseña actual y devuelve tokens.
+- **Notas:** `resend` y `forgot` responden siempre `{ ok: true }` para no revelar qué correos
+  existen. Throttling de 10/min por IP en estos endpoints. Cambiar o restablecer la contraseña
+  llama `bumpTokenVersion` y cierra las demás sesiones.
+
 ### Login / Refresh / Logout
 - **Módulos:** `src/auth`
 - **Disparadores:** `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`
-- **Pasos:** login valida credenciales y emite par de tokens; refresh acepta cookie httpOnly
+- **Pasos:** login valida credenciales; si el correo no está confirmado responde `403`
+  `EMAIL_NOT_VERIFIED` y envía un código; si lo está, emite par de tokens; refresh acepta cookie httpOnly
   (web) o refresh token en body (móvil) vía `jwt-refresh.strategy`; logout limpia la cookie.
 - **Notas:** access token corto vivido, solo en memoria del cliente. Guard JWT global: todo
   endpoint es privado salvo `@Public()`. Desde la etapa 1 del admin los dos tokens llevan `tv`
