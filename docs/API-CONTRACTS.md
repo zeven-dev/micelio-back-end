@@ -20,9 +20,11 @@ commit — de lo contrario el contrato exportado queda desincronizado de esta pr
   `{ "success": true, "data": <payload> }`. Todo lo especificado abajo es el contenido de
   `data`.
 - **Envelope de error** (lo aplica `HttpExceptionFilter`):
-  `{ "success": false, "statusCode": 404, "path": "/api/...", "timestamp": ISO, "message": string | string[], "code"?: string, "details"?: unknown }`.
-  `code` es un identificador estable para distinguir errores del mismo status sin leer el
-  texto (p. ej. `EMAIL_NOT_VERIFIED`); solo aparece cuando la excepción lo trae.
+  `{ "success": false, "statusCode": 404, "path": "/api/...", "timestamp": ISO, "message": string | string[], "code"?: string, "details"?: object }`.
+  `code` y `details` (desde 2026-12-04) aparecen solo cuando el cliente necesita distinguir
+  errores del mismo status sin parsear `message`. Códigos actuales: `ACCOUNT_SUSPENDED`
+  (`details: { until, reason }`), `ACCOUNT_BANNED` (`details: { reason }`), `EMAIL_NOT_VERIFIED`
+  (flujo de cuenta).
 - **Nombres** en `camelCase`; fechas en **ISO 8601 UTC** (`2026-08-31T12:00:00.000Z`); ids
   `uuid` string.
 - **Paginación por cursor** en toda lista potencialmente larga:
@@ -39,6 +41,8 @@ commit — de lo contrario el contrato exportado queda desincronizado de esta pr
 {
   "id": "uuid", "username": "string", "name": "string",
   "avatarUrl": "string|null", "bannerUrl": "string|null", "isPublic": true,
+  "accountType": "STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|COMMUNITY|null",
+  "isVerified": false,
   "postsCount": 0, "notesCount": 0,
   "followersCount": 0, "followingCount": 0,
   "viewerFollows": false, "followsViewer": false
@@ -49,7 +53,10 @@ commit — de lo contrario el contrato exportado queda desincronizado de esta pr
 imagen de relleno). `postsCount` (Fase 4.5) cuenta las publicaciones con `kind: MEDIA` y
 `notesCount` (Fase 4.6) las de `kind: NOTE`; ambos son **siempre visibles**, incluso en la vista
 limitada de un perfil privado — igual que los contadores del grafo, dicen *cuánto* hay sin
-revelar *qué* hay.
+revelar *qué* hay. `accountType` e `isVerified` (etapa 1 del admin) también son siempre
+visibles: son la identidad pública del perfil. `accountType` es la etiqueta (estudiante,
+profesor…) y decide el color del check; `isVerified` dice si el check se pinta. Un tipo que
+espera aprobación **no** aparece aquí hasta aprobarse.
 Si el perfil es **privado sin follow mutuo** con el viewer, esto es TODO lo que se devuelve
 (sin bio, sin posts, sin feed settings). Con acceso (público, o mutuo, o es el propio) se
 agrega:
@@ -74,7 +81,17 @@ perfiles se comparten por link). Reglas exactas:
 La `cedula` no se devuelve nunca, en ninguna de las variantes.
 
 ### Me — `GET /api/users/me` (solo el propio)
-`UserPublic` completo + `{ "email": "string", "role": "USER|TEACHER|ADMIN|SUPPORT" }`.
+`UserPublic` completo + `{ "email": "string", "role": "USER|ADMIN|SUPPORT",
+"requestedAccountType": "TEACHER|DIRECTIVE|INSTITUTION|null" }`. `role` es el rol de
+**plataforma** (permisos); el tipo de usuario es `accountType`. `requestedAccountType` es la
+solicitud pendiente de aprobación, para que el cliente muestre "en revisión".
+
+### Elegir tipo de usuario — `PATCH /api/users/me/account-type` (etapa 1 del admin)
+Body `{ "accountType": AccountType | null }` → `200 Me`. `STUDENT`, `COLLECTIVE` y `COMMUNITY` se
+aplican al instante (y anulan cualquier solicitud pendiente). `TEACHER`, `DIRECTIVE` e
+`INSTITUTION` **no** cambian `accountType`: quedan en `requestedAccountType` hasta que un ADMIN
+apruebe o rechace. Volver a elegir el tipo que ya se tiene no abre solicitud. `null` quita el
+tipo y la solicitud.
 La **cédula nunca se devuelve** en ninguna respuesta, ni siquiera en `me`.
 
 ### Post
@@ -417,9 +434,51 @@ hace `MailService` (Brevo; en desarrollo sin `BREVO_API_KEY` el correo se escrib
 | `POST /api/auth/password/change` | sesión | `{ currentPassword, newPassword }` | `200` + misma respuesta que `login` (tokens nuevos). `400` si `currentPassword` no coincide |
 
 `newPassword`: 8–72 caracteres, igual que el registro. Los endpoints de código llevan
-throttling de 10 peticiones por minuto e IP. Cerrar las demás sesiones al cambiar o restablecer
-la contraseña depende de `tokenVersion` (etapa 1 de admin); hasta entonces queda un
-`TODO(tokenVersion)` en `AuthService`.
+throttling de 10 peticiones por minuto e IP. Cambiar o restablecer la contraseña sube `tokenVersion`: se cierran las
+demás sesiones (`password/change` devuelve tokens nuevos para la actual).
+
+### Administración — etapa 1 (`/api/admin`, solo ADMIN)
+
+Todo el bloque es `@Roles(ADMIN)`; la delegación a SUPPORT llega en la etapa 2. Ids de ruta
+validados como uuid (`400` si no). **Toda acción que cambia algo** devuelve la ficha actualizada
+(`AdminUserDetail`) y deja una fila en la auditoría en la misma petición. El cuerpo de las
+acciones admite `reason?` (≤ 500), que va a la auditoría.
+
+`AdminUserListItem` (fila de listado; **incluye `email` y `cedula`**, que nunca salen fuera del
+panel):
+```json
+{ "id": "uuid", "username": "string", "name": "string", "email": "string", "cedula": "string",
+  "avatarUrl": "string|null", "role": "USER|ADMIN|SUPPORT",
+  "accountType": "AccountType|null", "requestedAccountType": "AccountType|null",
+  "accountTypeRequestedAt": "ISO|null",
+  "status": "ACTIVE|SUSPENDED|BANNED", "suspendedUntil": "ISO|null", "statusReason": "string|null",
+  "isVerified": false, "createdAt": "ISO", "lastSeenAt": "ISO|null" }
+```
+`status` es el **efectivo**: una suspensión vencida se devuelve como `ACTIVE`.
+`AdminUserDetail` = lo anterior + `{ "bio", "isPublic", "verification": { "source",
+"startsAt", "expiresAt", "grantedById" } | null, "postsCount", "notesCount", "followersCount",
+"followingCount" }`.
+
+| Endpoint | Body / query | Respuesta y reglas |
+| --- | --- | --- |
+| `GET /admin/users` | `?q=&role=&status=&accountType=&cursor=&limit=` | Página de `AdminUserListItem`, más recientes primero. `q` coincide sin distinguir mayúsculas con nombre, username o correo, y **exacto** con la cédula. `status` filtra por estado efectivo |
+| `GET /admin/users/:id` | — | `AdminUserDetail`; `404` si no existe |
+| `PATCH /admin/users/:id/role` | `{ role, reason? }` | Cierra las sesiones del usuario. Mismo rol = no-op sin auditoría. `400` sobre uno mismo; `409` si dejaría la plataforma sin ADMIN activo |
+| `POST /admin/users/:id/suspend` | `{ until: ISO futuro, reason }` | `200`. Suspende y cierra todas las sesiones. Al llegar `until` la cuenta vuelve sola. `400` si `until` no es futura o sobre uno mismo; `409` si está dada de baja o es el último ADMIN activo |
+| `POST /admin/users/:id/reactivate` | `{ reason? }` | `200`. `409` si no hay suspensión vigente |
+| `POST /admin/users/:id/verification` | `{ expiresAt: ISO futuro, reason? }` | `200`. Regalo de verificado (`ADMIN_GRANT`); reemplaza el regalo vigente anterior |
+| `POST /admin/users/:id/verification/revoke` | `{ reason? }` | `200`. Revoca todo periodo vigente; `404` si no estaba verificado |
+| `GET /admin/account-type-requests` | `?cursor=&limit=` | Página de `AdminUserListItem` con solicitud pendiente, la más antigua primero |
+| `POST /admin/users/:id/account-type/approve` | `{ reason? }` | `200`. `accountType ← requestedAccountType`; `409` sin solicitud |
+| `POST /admin/users/:id/account-type/reject` | `{ reason? }` | `200`. Limpia la solicitud, el tipo actual no cambia; `409` sin solicitud |
+| `GET /admin/audit` | `?actorId=&targetId=&action=&cursor=&limit=` | Página de `{ id, actorId, actorUsername, action, targetType, targetId, targetUsername, reason, metadata, createdAt }`, más recientes primero. Los `username` son los actuales (`null` si la cuenta ya no existe) |
+
+**Sesiones y estado de cuenta.** Access y refresh llevan `tv` (`tokenVersion`). Cada petición
+autenticada (y cada refresh) compara `tv` con la base: si no coincide → `401` ("La sesión ya no
+es válida"), y el cliente debe ir al login. El login de una cuenta suspendida o dada de baja
+responde `403` con `code` `ACCOUNT_SUSPENDED`/`ACCOUNT_BANNED` **después** de validar la
+contraseña (a quien no la sabe no se le revela el estado). Tokens emitidos antes de este cambio
+no traen `tv` y se leen como `0`: nadie queda deslogueado por el despliegue.
 
 ### Búsqueda — `GET /api/search?q=&type=&category=&cursor=&limit=`
 `type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs).
@@ -542,4 +601,5 @@ Con `q` presente, después de filtrar por visibilidad:
 | 2026-09-01 | Fase 2: sección "Publicaciones — Fase 2" con el CRUD de `posts` y el listado por perfil (formas que el documento no fijaba); `width`/`height` de `Post.media` documentados como `number \| null` declarados por el cliente | Implementación de la Fase 2: el contrato definía la forma de `Post` pero no cómo se crea, edita, lista ni borra |
 | 2026-09-02 | `confirm` de biblioteca acepta `width`/`height` opcionales y `FileAsset` los devuelve; `Post.media` los hereda del archivo y el cliente puede pisarlos al publicar | Decisión del dueño: medir al subir para que web y app pinten igual, con override por si un cliente recorta el medio |
 | 2026-09-02 | Fase 3: detalles de respuesta de los follows (idempotencia, 400 al auto-seguirse, 404 del favorito) y nota de implementación del feed v1 | Cerrar huecos que los clientes tendrían que adivinar |
+| 2026-12-04 | Etapa 1 del admin: `accountType`/`isVerified` en `UserPublic`; `role` sin `TEACHER` y `requestedAccountType` en `Me`; `PATCH /api/users/me/account-type`; bloque `/api/admin` (usuarios, rol, suspensión, verificado, solicitudes de tipo, auditoría); `code`/`details` en el envelope de error; `tv` en los JWT. `PATCH /admin/users/:id/role` ahora devuelve `AdminUserDetail` en vez de `{ id, username, role }` | Decisiones del dueño sobre roles, tipos, suspensión y verificado (análisis del módulo admin) |
 | 2026-12-04 | Cuenta: `register` deja de devolver tokens; `login` responde `403 EMAIL_NOT_VERIFIED`; nuevos `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`; `code`/`details` opcionales en el envelope de error | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar/cambiar contraseña |

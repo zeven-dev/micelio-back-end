@@ -27,8 +27,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         : ((exceptionResponse as { message?: string | string[] })?.message ?? exception.message)
       : 'Internal server error';
 
-    // `code` (y `details`) opcionales: un identificador estable para que los clientes
-    // distingan errores del mismo status sin leer el texto (p. ej. `EMAIL_NOT_VERIFIED`).
+    // `code`/`details` opcionales: permiten al cliente distinguir errores del mismo status sin
+    // parsear `message` (p. ej. `ACCOUNT_SUSPENDED`, `EMAIL_NOT_VERIFIED`). Aditivo.
     const { code, details } =
       exceptionResponse !== null && typeof exceptionResponse === 'object'
         ? (exceptionResponse as { code?: string; details?: unknown })

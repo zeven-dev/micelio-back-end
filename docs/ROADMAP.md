@@ -145,8 +145,7 @@ Plan: https://claude.ai/artifact/EagaSZ2k6rsDyVtf5ycoAE. Contrato en `API-CONTRA
 - [x] **Correo transaccional** (`src/mail`, Brevo) y **verificación de correo con código**,
   obligatoria para iniciar sesión.
 - [x] **Recuperar y cambiar contraseña** con código por correo.
-- [ ] **Cerrar las demás sesiones** al cambiar o restablecer la contraseña (`tokenVersion`, llega
-  con la etapa 1 de admin).
+- [x] **Cerrar las demás sesiones** al cambiar o restablecer la contraseña (`tokenVersion`).
 - [ ] Cambio de username cada 15 días, mensaje de cuenta suspendida, pantalla de ajustes.
 
 ## Fase 5 — Afinidad y ranking personalizado
@@ -232,9 +231,21 @@ tablas de calificaciones de la web son Sonnet 5.
 elevados sobre todo el producto y **delegación** de esos permisos a soporte (`SupportGrant`).
 Además el alcance sigue sin definirse con el dueño (pregunta abierta #2), así que el bloque D es
 también donde se acota. Las vistas y los endpoints, una vez acotados: Sonnet 5.
-- [ ] **Módulo `admin`** completo: visualización global (usuarios, recursos, chats) solo ADMIN;
-  delegación de permisos de visualización a SUPPORT (`SupportGrant`). Alcance fino por
-  determinar con el dueño — implementar lo mínimo útil y documentar.
+Alcance acotado con el dueño el 2026-12-04 (análisis del módulo admin) y repartido en etapas.
+Se adelanta respecto a las fases 5–10 por decisión del dueño (el flujo admin/soporte y el del
+usuario normal son la prioridad).
+- [x] **Etapa 1 — usuarios, verificado y auditoría** (back-end, 2026-12-04): `Role` reducido a
+  `USER|ADMIN|SUPPORT` y `TEACHER` migrado a `AccountType`; tipo de usuario elegible con cola de
+  aprobación (`TEACHER`, `DIRECTIVE`, `INSTITUTION`); suspensión temporal que cierra sesiones
+  (`tokenVersion`); verificado por periodos (`verifications`, regalo del admin); auditoría
+  (`admin_audit_logs`); endpoints `/api/admin` de usuarios, solicitudes y auditoría.
+- [ ] **Etapa 1 — clientes**: panel `/admin` en la web (usuarios, ficha, solicitudes,
+  auditoría), check de verificado con color por tipo en web y app, elegir tipo en el perfil.
+- [ ] **Etapa 2 — moderación y soporte**: reportes (spam, inapropiado, plagio, acoso, otro),
+  ocultar contenido (no destructivo), baja definitiva con desmonte y anonimización diferida,
+  métricas, bibliotecas en solo lectura, `SupportGrant` por ámbito (sin chats).
+- [ ] **Etapa 3**: vistas de chats (solo ADMIN), market y grupos cuando existan esas fases.
+- [ ] **Verificado por suscripción**: cobro recurrente; depende de pagos (Fase 12).
 
 ## Fase 12 — Futuro (no empezar sin el dueño del producto)
 **Modelo: Opus 5, con el dueño del producto presente.** Pagos reales y datos de identidad

@@ -10,6 +10,7 @@ import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
+import { UserAccountsService } from '../users/user-accounts.service';
 import { EmailCodesService } from './email-codes.service';
 
 describe('AuthService', () => {
@@ -17,6 +18,7 @@ describe('AuthService', () => {
   let usersService: jest.Mocked<UsersService>;
   let jwtService: jest.Mocked<JwtService>;
   let emailCodes: jest.Mocked<EmailCodesService>;
+  let accounts: jest.Mocked<UserAccountsService>;
 
   const configValues: Record<string, unknown> = {
     'jwt.accessSecret': 'access-secret',
@@ -37,6 +39,10 @@ describe('AuthService', () => {
       updatePasswordHash: jest.fn(),
     } as unknown as jest.Mocked<UsersService>;
 
+    accounts = {
+      bumpTokenVersion: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<UserAccountsService>;
+
     emailCodes = {
       issue: jest.fn().mockResolvedValue(true),
       consume: jest.fn().mockResolvedValue(undefined),
@@ -50,7 +56,7 @@ describe('AuthService', () => {
       get: jest.fn((key: string) => configValues[key]),
     } as unknown as ConfigService;
 
-    authService = new AuthService(usersService, jwtService, configService, emailCodes);
+    authService = new AuthService(usersService, jwtService, configService, emailCodes, accounts);
   });
 
   const validRegisterDto = {
@@ -241,6 +247,90 @@ describe('AuthService', () => {
 
       expect(result.accessToken).toBe('signed-token');
     });
+
+    describe('account status (etapa 1 del admin)', () => {
+      const activeUser = async (overrides: Record<string, unknown> = {}) => ({
+        id: '1',
+        email: 'user@example.com',
+        passwordHash: await bcrypt.hash('correct-password', 4),
+        name: null,
+        role: 'USER',
+        status: 'ACTIVE',
+        suspendedUntil: null,
+        statusReason: null,
+        tokenVersion: 3,
+        emailVerifiedAt: new Date(),
+        ...overrides,
+      });
+
+      it('rejects a suspended account with 403 ACCOUNT_SUSPENDED, reason and date', async () => {
+        const until = new Date(Date.now() + 86_400_000);
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: until,
+            statusReason: 'spam',
+          })) as any,
+        );
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'correct-password' }),
+        ).rejects.toMatchObject({
+          status: 403,
+          response: {
+            code: 'ACCOUNT_SUSPENDED',
+            details: { until: until.toISOString(), reason: 'spam' },
+          },
+        });
+      });
+
+      it('does not reveal the status when the password is wrong', async () => {
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: new Date(Date.now() + 86_400_000),
+          })) as any,
+        );
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'wrong-password' }),
+        ).rejects.toBeInstanceOf(UnauthorizedException);
+      });
+
+      it('lets in an account whose suspension already ended', async () => {
+        usersService.findByEmail.mockResolvedValue(
+          (await activeUser({
+            status: 'SUSPENDED',
+            suspendedUntil: new Date(Date.now() - 1000),
+          })) as any,
+        );
+
+        const result = await authService.login({
+          email: 'user@example.com',
+          password: 'correct-password',
+        });
+        expect(result.accessToken).toBe('signed-token');
+      });
+
+      it('rejects a banned account with 403 ACCOUNT_BANNED', async () => {
+        usersService.findByEmail.mockResolvedValue((await activeUser({ status: 'BANNED' })) as any);
+
+        await expect(
+          authService.login({ email: 'user@example.com', password: 'correct-password' }),
+        ).rejects.toMatchObject({ status: 403, response: { code: 'ACCOUNT_BANNED' } });
+      });
+
+      it('signs the current tokenVersion into both tokens as `tv`', async () => {
+        usersService.findByEmail.mockResolvedValue((await activeUser()) as any);
+
+        await authService.login({ email: 'user@example.com', password: 'correct-password' });
+
+        expect(jwtService.signAsync).toHaveBeenCalledTimes(2);
+        for (const [payload] of jwtService.signAsync.mock.calls) {
+          expect(payload).toMatchObject({ sub: '1', tv: 3 });
+        }
+      });
+    });
   });
 
   describe('verifyEmail', () => {
@@ -337,6 +427,7 @@ describe('AuthService', () => {
       const [, hash] = usersService.updatePasswordHash.mock.calls[0];
       await expect(bcrypt.compare('new-password-1', hash)).resolves.toBe(true);
       expect(usersService.markEmailVerified).toHaveBeenCalledWith('1');
+      expect(accounts.bumpTokenVersion).toHaveBeenCalledWith('1');
     });
 
     it('does not touch the password when the code is rejected', async () => {
@@ -376,6 +467,7 @@ describe('AuthService', () => {
         email: 'user@example.com',
         name: null,
         role: 'USER',
+        tokenVersion: 3,
         passwordHash: await bcrypt.hash('current-pass', 4),
       } as any);
 
@@ -385,6 +477,11 @@ describe('AuthService', () => {
       });
 
       expect(usersService.updatePasswordHash).toHaveBeenCalledWith('1', expect.any(String));
+      expect(accounts.bumpTokenVersion).toHaveBeenCalledWith('1');
+      expect(jwtService.signAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ tv: 4 }),
+        expect.anything(),
+      );
       expect(result.accessToken).toBe('signed-token');
     });
   });

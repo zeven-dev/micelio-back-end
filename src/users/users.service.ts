@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { FeedLayout, PostKind, Role, User } from '@prisma/client';
+import { AccountType, FeedLayout, PostKind, Role, User } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { BYTES_PER_MB } from '../files/utils/file-type.util';
 import { PostsService } from '../posts/posts.service';
@@ -21,6 +21,7 @@ import { ConfirmAvatarDto } from './dto/confirm-avatar.dto';
 import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
+import { UserAccountsService } from './user-accounts.service';
 
 const PROFILE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -95,6 +96,20 @@ export class UserPublicView {
   isPublic: boolean;
 
   @ApiProperty({
+    enum: AccountType,
+    nullable: true,
+    description:
+      'Tipo de usuario (etiqueta pública del perfil y color del verificado). `null` = sin tipo. ' +
+      'Un tipo que espera aprobación del admin no aparece aquí hasta aprobarse.',
+  })
+  accountType: AccountType | null;
+
+  @ApiProperty({
+    description: 'Tiene un verificado vigente (suscripción o regalo del admin).',
+  })
+  isVerified: boolean;
+
+  @ApiProperty({
     description:
       'Publicaciones (`kind: MEDIA`) del usuario. Visible también en la vista limitada de un ' +
       'perfil privado: dice cuánto hay, no qué hay.',
@@ -131,6 +146,15 @@ export class MeView extends UserPublicView {
 
   @ApiProperty({ enum: Role })
   role: Role;
+
+  @ApiProperty({
+    enum: AccountType,
+    nullable: true,
+    description:
+      'Tipo pedido que espera aprobación del admin (`TEACHER`, `DIRECTIVE`, `INSTITUTION`). ' +
+      '`null` si no hay solicitud pendiente.',
+  })
+  requestedAccountType: AccountType | null;
 }
 
 @Injectable()
@@ -148,6 +172,7 @@ export class UsersService {
     // servicio público, nunca contando su tabla desde aquí (regla 7). El ciclo que esto crea es
     // el mismo caso que `social` y está documentado en `ARCHITECTURE.md` (desviación 5).
     @Inject(forwardRef(() => PostsService)) private readonly postsService: PostsService,
+    private readonly accounts: UserAccountsService,
   ) {}
 
   findByEmail(email: string) {
@@ -179,14 +204,10 @@ export class UsersService {
     return this.prisma.user.update({ where: { id }, data: { passwordHash } });
   }
 
-  updateRole(id: string, role: Role) {
-    return this.prisma.user.update({ where: { id }, data: { role } });
-  }
-
   async getMe(userId: string): Promise<MeView> {
     const user = await this.requireById(userId);
     const publicView = await this.buildView(user, userId);
-    return { ...publicView, email: user.email, role: user.role };
+    return this.toMe(user, publicView);
   }
 
   async updateMe(userId: string, dto: UpdateMeDto): Promise<MeView> {
@@ -205,7 +226,7 @@ export class UsersService {
       },
     });
     const publicView = await this.buildView(updated, userId);
-    return { ...publicView, email: updated.email, role: updated.role };
+    return this.toMe(updated, publicView);
   }
 
   presignAvatar(userId: string, dto: PresignAvatarDto): Promise<PresignAvatarResponseDto> {
@@ -240,7 +261,7 @@ export class UsersService {
     });
     await this.deletePreviousImage(user.bannerKey, BANNER_IMAGE);
     const publicView = await this.buildView(updated, userId);
-    return { ...publicView, email: updated.email, role: updated.role };
+    return this.toMe(updated, publicView);
   }
 
   /**
@@ -313,7 +334,7 @@ export class UsersService {
     await this.deletePreviousImage(user[image.column], image);
 
     const publicView = await this.buildView(updated, userId);
-    return { ...publicView, email: updated.email, role: updated.role };
+    return this.toMe(updated, publicView);
   }
 
   /**
@@ -404,10 +425,11 @@ export class UsersService {
     const userIds = users.map((user) => user.id);
     // Un solo viaje al grafo y uno solo al conteo de publicaciones/notas para todos los usuarios
     // de la página, no dos consultas por cada uno.
-    const [graph, postCounts, noteCounts] = await Promise.all([
+    const [graph, postCounts, noteCounts, verified] = await Promise.all([
       this.socialService.getGraphInfoFor(userIds, viewerId),
       this.postsService.countByAuthorIds(userIds, PostKind.MEDIA),
       this.postsService.countByAuthorIds(userIds, PostKind.NOTE),
+      this.accounts.verifiedUserIds(userIds),
     ]);
     const views = await Promise.all(
       users.map(
@@ -420,6 +442,7 @@ export class UsersService {
               graph.get(user.id),
               postCounts.get(user.id) ?? 0,
               noteCounts.get(user.id) ?? 0,
+              verified.has(user.id),
             ),
           ] as const,
       ),
@@ -438,8 +461,9 @@ export class UsersService {
     graph?: SocialGraphInfo,
     postsCount?: number,
     notesCount?: number,
+    isVerified?: boolean,
   ): Promise<UserPublicView> {
-    const [info, countedPosts, countedNotes] = await Promise.all([
+    const [info, countedPosts, countedNotes, verified] = await Promise.all([
       graph ?? this.socialService.getGraphInfoFor([user.id], viewerId).then((m) => m.get(user.id)!),
       postsCount ??
         this.postsService
@@ -449,6 +473,7 @@ export class UsersService {
         this.postsService
           .countByAuthorIds([user.id], PostKind.NOTE)
           .then((m) => m.get(user.id) ?? 0),
+      isVerified ?? this.accounts.verifiedUserIds([user.id]).then((set) => set.has(user.id)),
     ]);
     const includeExtended = this.socialService.canViewWithGraph(user, viewerId, info);
     return this.toUserPublic(user, {
@@ -456,7 +481,17 @@ export class UsersService {
       graph: info,
       postsCount: countedPosts,
       notesCount: countedNotes,
+      isVerified: verified,
     });
+  }
+
+  private toMe(user: User, publicView: UserPublicView): MeView {
+    return {
+      ...publicView,
+      email: user.email,
+      role: user.role,
+      requestedAccountType: user.requestedAccountType,
+    };
   }
 
   private async requireById(id: string): Promise<User> {
@@ -474,6 +509,7 @@ export class UsersService {
       graph: SocialGraphInfo;
       postsCount: number;
       notesCount: number;
+      isVerified: boolean;
     },
   ): Promise<UserPublicView> {
     const [avatarUrl, bannerUrl] = await Promise.all([
@@ -488,6 +524,8 @@ export class UsersService {
       avatarUrl,
       bannerUrl,
       isPublic: user.isPublic,
+      accountType: user.accountType,
+      isVerified: opts.isVerified,
       postsCount: opts.postsCount,
       notesCount: opts.notesCount,
       followersCount: opts.graph.followersCount,

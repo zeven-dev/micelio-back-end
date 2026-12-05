@@ -8,6 +8,6 @@ export const ROLES_KEY = 'roles';
  * (perfil propio, biblioteca) para que la declaración sea siempre explícita:
  * `RolesGuard` rechaza cualquier ruta no pública que no declare sus roles.
  */
-export const ALL_ROLES: Role[] = [Role.USER, Role.TEACHER, Role.ADMIN, Role.SUPPORT];
+export const ALL_ROLES: Role[] = [Role.USER, Role.ADMIN, Role.SUPPORT];
 
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);

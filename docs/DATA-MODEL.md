@@ -23,7 +23,7 @@ Cuenta de la aplicación e identidad social (Fase 0: registro con cédula/userna
 | name | string? | requerido por el DTO de registro; la columna sigue nullable a nivel de esquema |
 | cedula | string único | formato colombiano; solo se valida formato básico (6–10 dígitos), sin contraste externo. **Nunca se devuelve** en ninguna respuesta |
 | username | string único | nametag público; formato elegido (simple, sin espec previa): `^[a-z0-9_.]{3,30}$` |
-| role | enum `Role` @default(`USER`) | `USER \| TEACHER \| ADMIN \| SUPPORT`; solo un ADMIN lo cambia (`PATCH /api/admin/users/:id/role`) |
+| role | enum `Role` @default(`USER`) | `USER \| ADMIN \| SUPPORT` (rol de **plataforma**: solo permisos); solo un ADMIN lo cambia (`PATCH /api/admin/users/:id/role`). `TEACHER` salió del enum el 2026-12-04 (ver "Etapa 1 del admin") |
 | bio | string? | editable vía `PATCH /api/users/me` |
 | avatarKey | string? | key en S3; se sube vía `PATCH /api/users/me/avatar` (multipart) |
 | bannerKey | string? | Fase 4.5 — portada de la cabecera de perfil; mismo camino presign + confirm que el avatar (`banners/{userId}/{uuid}.ext`), y `DELETE /api/users/me/banner` la quita |
@@ -32,6 +32,14 @@ Cuenta de la aplicación e identidad social (Fase 0: registro con cédula/userna
 | feedLayout | enum `FeedLayout` @default(`GRID`) | Fase 2 — ver "Ajustes de feed en User" |
 | feedColumns | int @default(`3`) | Fase 2 — 1–6 |
 | feedGap | int @default(`2`) | Fase 2 — índice 0–5 de la escala de espaciado |
+| accountType | enum `AccountType`? | Etapa 1 del admin — tipo de usuario público (etiqueta del perfil y color del verificado). `null` = sin tipo |
+| requestedAccountType | enum `AccountType`? | Etapa 1 del admin — tipo pedido que espera aprobación (solo `TEACHER`, `DIRECTIVE`, `INSTITUTION`). Indexado: alimenta la cola del panel |
+| accountTypeRequestedAt | datetime? | cuándo se pidió; ordena la cola (FIFO) |
+| status | enum `AccountStatus` @default(`ACTIVE`) | Etapa 1 del admin — `ACTIVE \| SUSPENDED \| BANNED`. Indexado |
+| suspendedUntil | datetime? | fin de la suspensión. Vencida = la cuenta cuenta como `ACTIVE` sin que nadie la toque (`effectiveStatus`) |
+| statusReason | string? | motivo de la suspensión/baja; el usuario lo ve al intentar entrar |
+| tokenVersion | int @default(`0`) | se incrementa para invalidar todos los tokens emitidos (suspensión, cambio de rol, cambio de contraseña). Viaja en el JWT como `tv` |
+| lastSeenAt | datetime? | última petición con sesión; se escribe como mucho cada 5 minutos |
 | createdAt / updatedAt | datetime | |
 
 Relaciones: `1—N Folder`, `1—N Post`, `1—N Follow` (como seguidor y como seguido).
@@ -54,12 +62,74 @@ Ningún flujo actual vuelve a capturar la cédula (`PATCH /api/users/me` no la a
 base productiva llega a tener filas `PENDIENTE-*`, hace falta un flujo de recaptura — hoy no
 existe porque no hay despliegue.
 
-### EmailCode (`email_codes`) — 2026-12-04
-Código de un solo uso enviado por correo. Propiedad de `auth` (`EmailCodesService`).
+### Enum Role (Fase 0; redefinido en la etapa 1 del admin, 2026-12-04)
+`USER | ADMIN | SUPPORT`: **rol de plataforma**, solo decide permisos. Decisión del dueño: los
+roles son "usuario normal" y "administración de la plataforma" (admin y soporte); lo que antes
+era el rol `TEACHER` es ahora un **tipo de usuario** (`AccountType.TEACHER`).
+Sigue viajando en el JWT, pero desde la etapa 1 del admin **no se confía en el del token**: la
+validación de cada petición lee el rol actual de la base (ver `tokenVersion` y "Etapa 1 del
+admin" en `PROCESSES.md`), así que un cambio de rol surte efecto en la siguiente petición.
+
+### Etapa 1 del admin (2026-12-04) — roles, tipos, estado y verificado
+Migración: `20261204234500_admin_stage1_accounts`. **Migra datos**: toda fila con
+`role = TEACHER` queda con `role = USER` y `accountType = TEACHER` (ya aprobado) **antes** de
+recrear el enum `Role` sin ese valor; sin ese orden, el `ALTER TYPE` aborta en cualquier base
+con profesores. Verificada contra un Postgres real con un profesor sembrado.
+
+- **Enum `AccountType`**: `STUDENT | TEACHER | DIRECTIVE | COLLECTIVE | INSTITUTION | COMMUNITY`.
+  Identidad pública, **no** da permisos. Un solo tipo por cuenta (decisión del dueño). El usuario
+  lo elige libremente; `TEACHER`, `DIRECTIVE` e `INSTITUTION` quedan en `requestedAccountType`
+  hasta que un ADMIN los apruebe. `COMMUNITY` ("Comunidad") se llamaba `GROUP` en el
+  borrador; se renombró antes de fusionar para no chocar con los grupos de profesor de la Fase 10. La Fase 10 autorizará por
+  `accountType = TEACHER`, no por rol.
+- **Enum `AccountStatus`**: `ACTIVE | SUSPENDED | BANNED`. La suspensión temporal es la única con
+  endpoint en la etapa 1; `BANNED` (baja definitiva con desmonte de contenido y anonimización)
+  existe en el enum para que login y sesiones ya la rechacen, y su flujo llega en la etapa 2.
+- **Enum `VerificationSource`**: `SUBSCRIPTION | ADMIN_GRANT`.
+- **Enum `AdminAuditAction`**: `USER_ROLE_CHANGED | USER_SUSPENDED | USER_REACTIVATED |
+  USER_VERIFIED | USER_UNVERIFIED | ACCOUNT_TYPE_APPROVED | ACCOUNT_TYPE_REJECTED`. Se amplía con
+  cada acción nueva del panel.
+
+### Verification (`verifications`) — etapa 1 del admin
+Periodos de verificado (check). El verificado será una **suscripción de pago** para todo tipo de
+usuario (los pagos llegan después; ver `ROADMAP.md`), y el ADMIN también puede regalarlo con
+vencimiento lejano. Por eso es una tabla de periodos y no un booleano: guarda el origen, el
+historial y quién lo dio.
 
 | Campo | Tipo | Notas |
 | --- | --- | --- |
 | id | uuid PK | |
+| userId | FK → User | cascade delete |
+| source | enum `VerificationSource` | |
+| startsAt | datetime @default(now) | |
+| expiresAt | datetime | |
+| grantedById | FK → User? | ADMIN que lo regaló; `SET NULL` si esa cuenta desaparece |
+| revokedAt | datetime? | revocado antes de vencer |
+| createdAt | datetime | |
+
+Vigente = `revokedAt IS NULL AND startsAt <= ahora < expiresAt`. Índice `(userId, expiresAt)`.
+Nunca se borra una fila. Un regalo nuevo revoca el regalo vigente anterior (solo hay un
+`ADMIN_GRANT` activo); una suscripción vigente no se toca. Se expone como
+`UserPublic.isVerified`; la etiqueta y el color salen de `accountType` en los clientes.
+
+### AdminAuditLog (`admin_audit_logs`) — etapa 1 del admin
+Rastro de toda acción del panel. **Propiedad del módulo `admin`**; solo se inserta.
+
+| Campo | Tipo | Notas |
+| --- | --- | --- |
+| id | uuid PK | |
+| actorId | uuid | quién lo hizo. **Sin FK** a propósito: el rastro sobrevive a cualquier cambio o anonimización del usuario |
+| action | enum `AdminAuditAction` | |
+| targetType | string | hoy siempre `USER`; luego `POST`, `REPORT`… |
+| targetId | uuid | sin FK, por la misma razón |
+| reason | string? | motivo escrito por el admin (≤ 500) |
+| metadata | json? | antes/después, p. ej. `{ "from": "USER", "to": "SUPPORT" }` |
+| createdAt | datetime | |
+
+Índices: `(actorId, createdAt)`, `(targetId, createdAt)`, `(createdAt)`.
+
+### EmailCode (`email_codes`) — 2026-12-04
+Código de un solo uso enviado por correo. Propiedad de `auth` (`EmailCodesService`).
 | userId | FK → User (cascade) | |
 | purpose | enum `EmailCodePurpose` | `EMAIL_VERIFICATION \| PASSWORD_RESET` |
 | codeHash | string | HMAC-SHA256 de `userId:code` con `JWT_REFRESH_SECRET`; el código en claro nunca se guarda |
@@ -72,11 +142,6 @@ Código de un solo uso enviado por correo. Propiedad de `auth` (`EmailCodesServi
 Por qué una tabla y no columnas en `User`: hay dos propósitos con vida independiente y hace
 falta contar intentos y esperas; además las filas viejas no ensucian la cuenta. Migración:
 `add_email_verification_codes`.
-
-### Enum Role (Fase 0)
-`USER | TEACHER | ADMIN | SUPPORT`. Viaja en el JWT (access y refresh) para que `RolesGuard`
-no necesite una consulta a base de datos por request; un cambio de rol se refleja en el
-siguiente refresh de token (el access token dura poco, `JWT_ACCESS_EXPIRES_IN`).
 
 ### Folder (`folders`)
 Carpeta/"proyecto" de un usuario para organizar su biblioteca de archivos.
@@ -376,9 +441,13 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
   entregado queda en la biblioteca del alumno (FileAsset suyo); él decide si además lo publica.
 - **Grade**: `id, submissionId único, teacherId, score, feedback?, gradedAt`.
 
-### Fase 11 — Soporte
-- **SupportGrant** (nombre tentativo): permisos de visualización que el ADMIN delega a un
-  SUPPORT: `id, supportUserId, scope, grantedById, createdAt`. Alcance por definir.
+### Fase 11 — Soporte (etapa 2 del admin)
+- **SupportGrant**: permisos de visualización que el ADMIN delega a un SUPPORT, por ámbito y con
+  vencimiento: `id, supportUserId, scope (USERS | CONTENT | LIBRARY | REPORTS), grantedById,
+  expiresAt, revokedAt?`. Los chats quedan **solo para ADMIN** (decisión del dueño), así que no
+  hay ámbito `CHATS`.
+- **Report** (reportes de usuarios: spam, contenido inapropiado, plagio, acoso, otro) y
+  `hiddenAt`/`hiddenReason` en `Post` (moderación no destructiva). Ver el análisis del módulo.
 
 ### Fase 12 — Futuro (diseñar al llegar)
 - Órdenes/pagos del market (proveedor detrás de interfaz, ver `ARCHITECTURE.md`).
@@ -398,4 +467,5 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 | 2026-09-01 | Fase 2 implementada: `Post` (tags con índice GIN, `position`), `PostMedia` (`Restrict` sobre `FileAsset`, `width`/`height` declarados por el cliente) y ajustes de feed en `User` (`feedLayout`/`feedColumns`/`feedGap`); migración `20260901120000_add_posts_and_feed_settings` | Cierre de la Fase 2 del `ROADMAP.md` |
 | 2026-09-02 | `FileAsset` gana `width`/`height` (opcionales, declaradas por el cliente al confirmar); las publicaciones las heredan y `PostMedia.width/height` queda como override; migración `20260902000000_add_file_asset_dimensions` | Decisión del dueño: medir al subir a la biblioteca para que web y app pinten igual el mismo archivo |
 | 2026-09-02 | Fase 3: `Follow` (con `isFavorite`, único por par y cascade a `User`); migración `20260902100000_add_follows` | Grafo social, favoritos y la regla de visibilidad por follow mutuo |
+| 2026-12-04 | Etapa 1 del admin: `Role` sin `TEACHER`; enums `AccountType`, `AccountStatus`, `VerificationSource`, `AdminAuditAction`; en `User` `accountType`, `requestedAccountType`, `accountTypeRequestedAt`, `status`, `suspendedUntil`, `statusReason`, `tokenVersion`, `lastSeenAt`; tablas `verifications` y `admin_audit_logs` | Decisiones del dueño: roles de plataforma separados de los tipos de usuario, suspensión, verificado por periodos, auditoría |
 | 2026-12-04 | `User.emailVerifiedAt`; tabla `EmailCode` + enum `EmailCodePurpose`; migración `add_email_verification_codes` | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar contraseña |

@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { EmailCodePurpose, Prisma, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { UserAccountsService } from '../users/user-accounts.service';
 import { CreateUserData, UsersService } from '../users/users.service';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -20,6 +21,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
+import { assertAccountUsable } from './utils/account-access.util';
 
 const SALT_ROUNDS = 12;
 
@@ -37,6 +39,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly emailCodes: EmailCodesService,
+    private readonly accounts: UserAccountsService,
   ) {}
 
   /**
@@ -105,9 +108,10 @@ export class AuthService {
     if (!passwordMatches) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
+    // Después de la contraseña (no revelar el estado a quien no la sabe) y antes de emitir tokens.
+    assertAccountUsable(user);
 
-    // Después de la contraseña (para no revelar si un correo existe) y antes de emitir tokens.
-    // Se reenvía un código, respetando la espera entre envíos, para que el cliente pase directo
+    // Correo sin confirmar: se reenvía un código, respetando la espera entre envíos, para que el cliente pase directo
     // a la pantalla de verificación.
     if (!user.emailVerifiedAt) {
       await this.emailCodes.issue(user, EmailCodePurpose.EMAIL_VERIFICATION);
@@ -132,6 +136,8 @@ export class AuthService {
     }
     await this.emailCodes.consume(user.id, EmailCodePurpose.EMAIL_VERIFICATION, dto.code);
     await this.usersService.markEmailVerified(user.id);
+    // Confirmar el correo no salta una suspensión: mismo corte que `login`.
+    assertAccountUsable(user);
     return this.buildAuthResponse(user);
   }
 
@@ -169,7 +175,8 @@ export class AuthService {
     if (!user.emailVerifiedAt) {
       await this.usersService.markEmailVerified(user.id);
     }
-    // TODO(tokenVersion): usersService.bumpTokenVersion(user.id) — cierra las sesiones abiertas.
+    // Quien tenía la contraseña vieja pierde todas las sesiones abiertas.
+    await this.accounts.bumpTokenVersion(user.id);
   }
 
   /** Cambio desde ajustes: exige la contraseña actual y devuelve tokens nuevos para esta sesión. */
@@ -188,9 +195,9 @@ export class AuthService {
       user.id,
       await bcrypt.hash(dto.newPassword, SALT_ROUNDS),
     );
-    // TODO(tokenVersion): usersService.bumpTokenVersion(user.id) antes de emitir los tokens
-    // nuevos, para cerrar las demás sesiones y mantener esta.
-    return this.buildAuthResponse(user);
+    // Cierra las demás sesiones; esta sigue con tokens emitidos con la versión nueva.
+    await this.accounts.bumpTokenVersion(user.id);
+    return this.buildAuthResponse({ ...user, tokenVersion: user.tokenVersion + 1 });
   }
 
   async refresh(user: AuthenticatedUser): Promise<AuthResponseDto & { refreshToken: string }> {
@@ -198,6 +205,7 @@ export class AuthService {
     if (!fullUser) {
       throw new UnauthorizedException();
     }
+    assertAccountUsable(fullUser);
     return this.buildAuthResponse(fullUser);
   }
 
@@ -225,8 +233,14 @@ export class AuthService {
     email: string;
     name: string | null;
     role: Role;
+    tokenVersion: number;
   }): Promise<AuthResponseDto & { refreshToken: string }> {
-    const payload: JwtPayload = { sub: user.id, email: user.email, role: user.role };
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      tv: user.tokenVersion,
+    };
 
     const accessToken = await this.jwtService.signAsync(payload, {
       secret: this.configService.get<string>('jwt.accessSecret'),
