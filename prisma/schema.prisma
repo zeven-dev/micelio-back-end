@@ -14,11 +14,47 @@ enum FileType {
   TEXT
 }
 
+/// Rol de plataforma: solo decide permisos (qué endpoints puede usar la cuenta). Desde la etapa 1
+/// del admin (2026-12) `TEACHER` ya no es un rol sino un `AccountType` (ver `docs/DATA-MODEL.md`).
 enum Role {
   USER
-  TEACHER
   ADMIN
   SUPPORT
+}
+
+/// Tipo de usuario normal: identidad pública (etiqueta del perfil y color del verificado). No da
+/// permisos por sí mismo. `TEACHER`, `DIRECTIVE` e `INSTITUTION` requieren aprobación del admin.
+enum AccountType {
+  STUDENT
+  TEACHER
+  DIRECTIVE
+  COLLECTIVE
+  INSTITUTION
+  COMMUNITY
+}
+
+/// Estado de la cuenta. `SUSPENDED` vence en `suspendedUntil`; `BANNED` es la baja definitiva.
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  BANNED
+}
+
+/// Origen de un verificado: la suscripción de pago (cuando existan pagos) o un regalo del admin.
+enum VerificationSource {
+  SUBSCRIPTION
+  ADMIN_GRANT
+}
+
+/// Acciones que quedan en la auditoría del admin (`AdminAuditLog.action`).
+enum AdminAuditAction {
+  USER_ROLE_CHANGED
+  USER_SUSPENDED
+  USER_REACTIVATED
+  USER_VERIFIED
+  USER_UNVERIFIED
+  ACCOUNT_TYPE_APPROVED
+  ACCOUNT_TYPE_REJECTED
 }
 
 /// Presentación del feed propio: cuadrícula de celdas 1:1 o masonry por relación de aspecto.
@@ -66,6 +102,19 @@ model User {
   feedColumns Int        @default(3)
   feedGap     Int        @default(2)
 
+  // Etapa 1 del admin (2026-12): tipo de usuario, estado de la cuenta y cierre de sesiones.
+  accountType            AccountType?
+  /// Tipo pedido que espera aprobación del admin (solo los que la requieren).
+  requestedAccountType   AccountType?
+  accountTypeRequestedAt DateTime?
+  status                 AccountStatus @default(ACTIVE)
+  suspendedUntil         DateTime?
+  statusReason           String?
+  /// Se incrementa para invalidar todos los tokens emitidos (suspensión, cambio de rol,
+  /// cambio de contraseña). Va en el JWT como `tv` y se compara en cada petición.
+  tokenVersion           Int           @default(0)
+  lastSeenAt             DateTime?
+
   folders    Folder[]
   posts      Post[]
   following  Follow[]    @relation("Following")
@@ -74,7 +123,48 @@ model User {
   savedPosts SavedPost[]
   comments   Comment[]
 
+  verifications        Verification[] @relation("VerificationUser")
+  verificationsGranted Verification[] @relation("VerificationGrantedBy")
+
+  @@index([status])
+  @@index([requestedAccountType])
   @@map("users")
+}
+
+/// Periodos de verificado (check). El usuario está verificado si tiene uno no revocado con
+/// `startsAt <= ahora < expiresAt`. Historial completo: nunca se borra una fila.
+model Verification {
+  id          String             @id @default(uuid())
+  userId      String
+  user        User               @relation("VerificationUser", fields: [userId], references: [id], onDelete: Cascade)
+  source      VerificationSource
+  startsAt    DateTime           @default(now())
+  expiresAt   DateTime
+  grantedById String?
+  grantedBy   User?              @relation("VerificationGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
+  createdAt   DateTime           @default(now())
+
+  @@index([userId, expiresAt])
+  @@map("verifications")
+}
+
+/// Auditoría de acciones de admin/soporte. Solo se inserta: nunca se edita ni se borra. Sin FKs
+/// a `users` a propósito, para que el rastro sobreviva a cualquier cambio del usuario.
+model AdminAuditLog {
+  id         String           @id @default(uuid())
+  actorId    String
+  action     AdminAuditAction
+  targetType String
+  targetId   String
+  reason     String?
+  metadata   Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([targetId, createdAt])
+  @@index([createdAt])
+  @@map("admin_audit_logs")
 }
 
 /// Grafo social: A sigue a B, y opcionalmente lo marca como favorito (prioridad en su home).

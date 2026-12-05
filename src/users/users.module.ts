@@ -3,6 +3,7 @@ import { PostsModule } from '../posts/posts.module';
 import { SocialModule } from '../social/social.module';
 import { StorageModule } from '../storage/storage.module';
 import { UsersController } from './users.controller';
+import { UserAccountsService } from './user-accounts.service';
 import { UsersService } from './users.service';
 
 // Sin Multer: desde la Fase 0.5 el avatar también se sube directo a S3 (presign + confirm),
@@ -11,7 +12,7 @@ import { UsersService } from './users.service';
 @Module({
   imports: [StorageModule, forwardRef(() => SocialModule), forwardRef(() => PostsModule)],
   controllers: [UsersController],
-  providers: [UsersService],
-  exports: [UsersService],
+  providers: [UsersService, UserAccountsService],
+  exports: [UsersService, UserAccountsService],
 })
 export class UsersModule {}

@@ -21,6 +21,8 @@ const authorView: UserPublicView = {
   avatarUrl: null,
   bannerUrl: null,
   isPublic: true,
+  accountType: null,
+  isVerified: false,
   postsCount: 0,
   notesCount: 0,
   followersCount: 0,

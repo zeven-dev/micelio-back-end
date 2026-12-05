@@ -34,10 +34,20 @@ otro módulo).
   un token inválido o expirado da `401` en vez de degradar a anónimo. Es la **única** ruta de la
   API que no exige sesión además de las `@Public()` de `auth` y el health check.
 
+- `PATCH /api/users/me/account-type` (etapa 1 del admin) — `{ accountType | null }`; los tipos
+  `TEACHER`, `DIRECTIVE` e `INSTITUTION` quedan como solicitud (`requestedAccountType`) hasta que
+  un ADMIN decida. `UserPublic` lleva `accountType` e `isVerified`; `Me` lleva además
+  `requestedAccountType`.
+
 ## Piezas
-- `users.service.ts` — búsqueda por id/email/username/cedula, creación (usado por `auth`),
-  `updateRole` (usado por `admin`), y las vistas `UserPublicView`/`MeView` que arma
-  `toUserPublic()`.
+- `users.service.ts` — búsqueda por id/email/username/cedula, creación (usado por `auth`), y las
+  vistas `UserPublicView`/`MeView` que arma `toUserPublic()` (con `isVerified` batched).
+- `user-accounts.service.ts` (etapa 1 del admin) — la cuenta como *cuenta*: estado de sesión
+  (`getAuthState`, `bumpTokenVersion`, `touchLastSeen`, usados por `auth`), tipo de usuario y su
+  cola de aprobación, suspensión, rol, verificado (tabla `verifications`, propiedad de este
+  módulo) y la búsqueda del panel. `admin` lo usa para todo; nunca consulta estas tablas.
+- `utils/account-status.util.ts` — `effectiveStatus` (suspensión vencida = `ACTIVE`, sin job) y
+  la lista de tipos que requieren aprobación.
 - **Servicios públicos que consume `posts` (Fase 2)**, para que ningún módulo lea la tabla
   `users` por su cuenta:
   - `canViewContentOf(ownerId, viewerId?)` — regla de visibilidad **única**: el dueño siempre,

@@ -9,6 +9,7 @@ import { PostsService } from '../posts/posts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SocialService } from '../social/social.service';
 import { StorageService } from '../storage/storage.service';
+import { UserAccountsService } from './user-accounts.service';
 import { UsersService } from './users.service';
 
 describe('UsersService', () => {
@@ -29,6 +30,7 @@ describe('UsersService', () => {
     canView: jest.Mock;
   };
   let posts: { countByAuthorIds: jest.Mock };
+  let accounts: { verifiedUserIds: jest.Mock };
 
   /** Grafo vacío: nadie sigue a nadie, que es el estado por defecto de estas pruebas. */
   const emptyGraph = {
@@ -50,6 +52,8 @@ describe('UsersService', () => {
     avatarKey: null,
     bannerKey: null,
     isPublic: false,
+    accountType: null,
+    requestedAccountType: null,
     feedLayout: 'GRID',
     feedColumns: 3,
     feedGap: 2,
@@ -100,12 +104,14 @@ describe('UsersService', () => {
       ),
     };
     posts = { countByAuthorIds: jest.fn(async () => new Map<string, number>()) };
+    accounts = { verifiedUserIds: jest.fn(async () => new Set<string>()) };
     usersService = new UsersService(
       prisma as unknown as PrismaService,
       configService,
       storage,
       social as unknown as SocialService,
       posts as unknown as PostsService,
+      accounts as unknown as UserAccountsService,
     );
   });
 

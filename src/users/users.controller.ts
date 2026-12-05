@@ -4,10 +4,12 @@ import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interfa
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OptionalAuth } from '../common/decorators/optional-auth.decorator';
 import { ALL_ROLES, Roles } from '../common/decorators/roles.decorator';
+import { ChooseAccountTypeDto } from './dto/choose-account-type.dto';
 import { ConfirmAvatarDto } from './dto/confirm-avatar.dto';
 import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
+import { UserAccountsService } from './user-accounts.service';
 import { MeView, UserPublicView, UsersService } from './users.service';
 
 @ApiTags('users')
@@ -15,7 +17,10 @@ import { MeView, UserPublicView, UsersService } from './users.service';
 @Roles(...ALL_ROLES)
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly accounts: UserAccountsService,
+  ) {}
 
   @Get('me')
   @ApiOkResponse({ type: MeView })
@@ -27,6 +32,20 @@ export class UsersController {
   @ApiOkResponse({ type: MeView })
   updateMe(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateMeDto) {
     return this.usersService.updateMe(user.id, dto);
+  }
+
+  /**
+   * Etapa 1 del admin: el usuario elige su tipo. Los que requieren aprobación quedan en
+   * `requestedAccountType` (cola del panel) y `accountType` no cambia hasta que un admin decida.
+   */
+  @Patch('me/account-type')
+  @ApiOkResponse({ type: MeView })
+  async chooseAccountType(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChooseAccountTypeDto,
+  ) {
+    await this.accounts.chooseAccountType(user.id, dto.accountType);
+    return this.usersService.getMe(user.id);
   }
 
   @Post('me/avatar/presign')

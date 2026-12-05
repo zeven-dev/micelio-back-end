@@ -9,6 +9,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
+import { assertAccountUsable } from './utils/account-access.util';
 
 const SALT_ROUNDS = 12;
 
@@ -88,6 +89,8 @@ export class AuthService {
     if (!passwordMatches) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
+    // Después de la contraseña (no revelar el estado a quien no la sabe) y antes de emitir tokens.
+    assertAccountUsable(user);
 
     return this.buildAuthResponse(user);
   }
@@ -97,6 +100,7 @@ export class AuthService {
     if (!fullUser) {
       throw new UnauthorizedException();
     }
+    assertAccountUsable(fullUser);
     return this.buildAuthResponse(fullUser);
   }
 
@@ -124,8 +128,14 @@ export class AuthService {
     email: string;
     name: string | null;
     role: Role;
+    tokenVersion: number;
   }): Promise<AuthResponseDto & { refreshToken: string }> {
-    const payload: JwtPayload = { sub: user.id, email: user.email, role: user.role };
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      tv: user.tokenVersion,
+    };
 
     const accessToken = await this.jwtService.signAsync(payload, {
       secret: this.configService.get<string>('jwt.accessSecret'),
