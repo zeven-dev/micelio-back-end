@@ -29,6 +29,6 @@ describe('account-status.util', () => {
     expect(requiresApproval('INSTITUTION')).toBe(true);
     expect(requiresApproval('STUDENT')).toBe(false);
     expect(requiresApproval('COLLECTIVE')).toBe(false);
-    expect(requiresApproval('GROUP')).toBe(false);
+    expect(requiresApproval('COMMUNITY')).toBe(false);
   });
 });

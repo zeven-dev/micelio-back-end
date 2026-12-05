@@ -2057,7 +2057,7 @@
                 "DIRECTIVE",
                 "COLLECTIVE",
                 "INSTITUTION",
-                "GROUP"
+                "COMMUNITY"
               ],
               "type": "string"
             }
@@ -2705,7 +2705,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true,
             "description": "Tipo de usuario (etiqueta pública del perfil y color del verificado). `null` = sin tipo. Un tipo que espera aprobación del admin no aparece aquí hasta aprobarse."
@@ -2760,7 +2760,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true,
             "description": "Tipo pedido que espera aprobación del admin (`TEACHER`, `DIRECTIVE`, `INSTITUTION`). `null` si no hay solicitud pendiente."
@@ -2842,7 +2842,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true,
             "description": "Tipo elegido. `TEACHER`, `DIRECTIVE` e `INSTITUTION` quedan como solicitud hasta que un admin los apruebe; el resto se aplica al instante. `null` quita el tipo."
@@ -2934,7 +2934,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true,
             "description": "Tipo de usuario (etiqueta pública del perfil y color del verificado). `null` = sin tipo. Un tipo que espera aprobación del admin no aparece aquí hasta aprobarse."
@@ -3994,7 +3994,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true
           },
@@ -4006,7 +4006,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true
           },
@@ -4134,7 +4134,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true
           },
@@ -4146,7 +4146,7 @@
               "DIRECTIVE",
               "COLLECTIVE",
               "INSTITUTION",
-              "GROUP"
+              "COMMUNITY"
             ],
             "nullable": true
           },

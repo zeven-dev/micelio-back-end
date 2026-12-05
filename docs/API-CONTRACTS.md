@@ -41,7 +41,7 @@ commit — de lo contrario el contrato exportado queda desincronizado de esta pr
 {
   "id": "uuid", "username": "string", "name": "string",
   "avatarUrl": "string|null", "bannerUrl": "string|null", "isPublic": true,
-  "accountType": "STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|GROUP|null",
+  "accountType": "STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|COMMUNITY|null",
   "isVerified": false,
   "postsCount": 0, "notesCount": 0,
   "followersCount": 0, "followingCount": 0,
@@ -87,7 +87,7 @@ La `cedula` no se devuelve nunca, en ninguna de las variantes.
 solicitud pendiente de aprobación, para que el cliente muestre "en revisión".
 
 ### Elegir tipo de usuario — `PATCH /api/users/me/account-type` (etapa 1 del admin)
-Body `{ "accountType": AccountType | null }` → `200 Me`. `STUDENT`, `COLLECTIVE` y `GROUP` se
+Body `{ "accountType": AccountType | null }` → `200 Me`. `STUDENT`, `COLLECTIVE` y `COMMUNITY` se
 aplican al instante (y anulan cualquier solicitud pendiente). `TEACHER`, `DIRECTIVE` e
 `INSTITUTION` **no** cambian `accountType`: quedan en `requestedAccountType` hasta que un ADMIN
 apruebe o rechace. Volver a elegir el tipo que ya se tiene no abre solicitud. `null` quita el

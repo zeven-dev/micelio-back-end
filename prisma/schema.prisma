@@ -30,7 +30,7 @@ enum AccountType {
   DIRECTIVE
   COLLECTIVE
   INSTITUTION
-  GROUP
+  COMMUNITY
 }
 
 /// Estado de la cuenta. `SUSPENDED` vence en `suspendedUntil`; `BANNED` es la baja definitiva.

@@ -75,11 +75,11 @@ Migración: `20261204234500_admin_stage1_accounts`. **Migra datos**: toda fila c
 recrear el enum `Role` sin ese valor; sin ese orden, el `ALTER TYPE` aborta en cualquier base
 con profesores. Verificada contra un Postgres real con un profesor sembrado.
 
-- **Enum `AccountType`**: `STUDENT | TEACHER | DIRECTIVE | COLLECTIVE | INSTITUTION | GROUP`.
+- **Enum `AccountType`**: `STUDENT | TEACHER | DIRECTIVE | COLLECTIVE | INSTITUTION | COMMUNITY`.
   Identidad pública, **no** da permisos. Un solo tipo por cuenta (decisión del dueño). El usuario
   lo elige libremente; `TEACHER`, `DIRECTIVE` e `INSTITUTION` quedan en `requestedAccountType`
-  hasta que un ADMIN los apruebe. *Pendiente:* `GROUP` choca de nombre con los grupos de la
-  Fase 10; renombrarlo antes de esa fase si se confirma. La Fase 10 autorizará por
+  hasta que un ADMIN los apruebe. `COMMUNITY` ("Comunidad") se llamaba `GROUP` en el
+  borrador; se renombró antes de fusionar para no chocar con los grupos de profesor de la Fase 10. La Fase 10 autorizará por
   `accountType = TEACHER`, no por rol.
 - **Enum `AccountStatus`**: `ACTIVE | SUSPENDED | BANNED`. La suspensión temporal es la única con
   endpoint en la etapa 1; `BANNED` (baja definitiva con desmonte de contenido y anonimización)

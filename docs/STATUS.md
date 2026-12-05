@@ -110,7 +110,7 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
   (https://claude.ai/artifact/Rj7wR1YPtHUVazxofMnj54): etapas, permisos, modelo y preguntas.
 - **Listo:**
   - **Roles vs. tipos** (decisión del dueño): `Role` = `USER|ADMIN|SUPPORT` (permisos);
-    `AccountType` = `STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|GROUP` (identidad
+    `AccountType` = `STUDENT|TEACHER|DIRECTIVE|COLLECTIVE|INSTITUTION|COMMUNITY` (identidad
     pública, un tipo por cuenta). Migración `20261204234500_admin_stage1_accounts` **migra
     datos** (`role TEACHER` → `USER` + `accountType TEACHER`) antes de recrear el enum;
     verificada contra Postgres real con un profesor sembrado y sin drift
@@ -134,7 +134,7 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 - **Falta:** clientes (panel web, check de verificado con color por tipo en web y app, elegir
   tipo en el perfil). Etapa 2 (reportes, ocultar, baja definitiva, `SupportGrant`). Cobro del
   verificado (depende de pagos).
-- **Necesito:** confirmar el nombre del tipo `GROUP` (choca con los grupos de la Fase 10) y la
+- **Necesito:** el tipo "Grupo" pasó a `COMMUNITY` ("Comunidad") para no chocar con la Fase 10 (reversible); confirmar la
   anonimización a 30 días de la baja definitiva (etapa 2).
 - **Coordinación:** la rama del flujo de cuenta (`claude/project-thread-m03f63`) agrega
   `emailVerifiedAt`/`EmailCode` y llamará a `UserAccountsService.bumpTokenVersion` al cambiar la
