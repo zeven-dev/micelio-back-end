@@ -158,7 +158,7 @@ El diseño debe quedar centralizado en tokens para que un ajuste grande sea triv
 | Heat | `#FF6716` | 1585C | Complementario cálido: likes/corazón, alertas |
 | Grey | `#CECECE` | 427C | Neutro: bordes, texto secundario sobre claro |
 
-- **Tipografías:** Poppins (principal), Montserrat (secundaria)
+- **Tipografías:** Unbounded (principal: marca y títulos), Geist (secundaria: UI y lectura) — dirección visual Red viva, 2026-12-05
 - **Estilo:** Modern Dark con Glassmorphism; color dinámico "vivo" — degradados en movimiento en
   bordes y elementos resaltados.
 - Animaciones bonitas en cada interacción; la onda expansiva del like es la firma visual.
