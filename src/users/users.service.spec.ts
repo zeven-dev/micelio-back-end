@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   PayloadTooLargeException,
@@ -241,6 +242,68 @@ describe('UsersService', () => {
           feedGap: undefined,
         },
       });
+    });
+  });
+
+  describe('changeUsername', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it('el primer cambio siempre se permite y marca la fecha', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({ ...baseUser, usernameChangedAt: null }) // requireById
+        .mockResolvedValueOnce(null); // username libre
+      prisma.user.update.mockImplementation(async ({ data }) => ({ ...baseUser, ...data }));
+
+      const me = await usersService.changeUsername('user-1', 'ada.nueva');
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: { username: 'ada.nueva', usernameChangedAt: expect.any(Date) },
+      });
+      expect(me.username).toBe('ada.nueva');
+      expect(me.usernameChangeAvailableAt).not.toBeNull();
+    });
+
+    it('rechaza dentro de los 15 días con USERNAME_CHANGE_COOLDOWN', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({
+        ...baseUser,
+        usernameChangedAt: new Date(Date.now() - 3 * DAY),
+      });
+
+      const error = await usersService.changeUsername('user-1', 'otro').catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'USERNAME_CHANGE_COOLDOWN',
+      });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('permite de nuevo pasados los 15 días', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({ ...baseUser, usernameChangedAt: new Date(Date.now() - 16 * DAY) })
+        .mockResolvedValueOnce(null);
+      prisma.user.update.mockImplementation(async ({ data }) => ({ ...baseUser, ...data }));
+
+      await expect(usersService.changeUsername('user-1', 'otro')).resolves.toMatchObject({
+        username: 'otro',
+      });
+    });
+
+    it('409 USERNAME_TAKEN si otro lo usa', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({ ...baseUser, usernameChangedAt: null })
+        .mockResolvedValueOnce({ ...baseUser, id: 'user-2', username: 'tomado' });
+
+      await expect(usersService.changeUsername('user-1', 'tomado')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('el mismo username no cuenta como cambio', async () => {
+      prisma.user.findUnique.mockResolvedValue({ ...baseUser, usernameChangedAt: null });
+
+      await usersService.changeUsername('user-1', 'ada');
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 

@@ -84,9 +84,19 @@ La `cedula` no se devuelve nunca, en ninguna de las variantes.
 
 ### Me — `GET /api/users/me` (solo el propio)
 `UserPublic` completo + `{ "email": "string", "role": "USER|ADMIN|SUPPORT",
-"requestedAccountType": "TEACHER|DIRECTIVE|INSTITUTION|null" }`. `role` es el rol de
+"requestedAccountType": "TEACHER|DIRECTIVE|INSTITUTION|null", "usernameChangeAvailableAt": "ISO|null" }`.
+`usernameChangeAvailableAt` = desde cuándo se puede volver a cambiar el username (`null` = ya se
+puede). `role` es el rol de
 **plataforma** (permisos); el tipo de usuario es `accountType`. `requestedAccountType` es la
 solicitud pendiente de aprobación, para que el cliente muestre "en revisión".
+
+### Cambiar username — `PATCH /api/users/me/username` (2026-12-12)
+Body `{ "username": "string" }` (mismo formato que el registro, `^[a-z0-9_.]{3,30}$`; se recorta y
+pasa a minúsculas) → `200 Me`. Una vez cada **15 días**; el primer cambio tras el registro
+siempre se permite y mandar el mismo username no cuenta. Errores: `403` con
+`code: "USERNAME_CHANGE_COOLDOWN"` y `availableAt` (ISO) si aún no pasaron los 15 días; `409`
+con `code: "USERNAME_TAKEN"`. El viejo queda libre al instante; los links `/u/<viejo>` dejan de
+funcionar (sin redirección).
 
 ### Elegir tipo de usuario — `PATCH /api/users/me/account-type` (etapa 1 del admin)
 Body `{ "accountType": AccountType | null }` → `200 Me`. `STUDENT`, `COLLECTIVE` y `COMMUNITY` se

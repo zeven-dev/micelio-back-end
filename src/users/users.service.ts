@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   forwardRef,
   ForbiddenException,
   Inject,
@@ -10,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { AccountType, FeedLayout, PostKind, Role, User } from '@prisma/client';
+import { AccountType, FeedLayout, PostKind, Prisma, Role, User } from '@prisma/client';
 import { BYTES_PER_MB } from '../files/utils/file-type.util';
 import { PostsService } from '../posts/posts.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,6 +23,17 @@ import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UserAccountsService } from './user-accounts.service';
+
+/** Decisión de Juan (2026-12): el username se puede cambiar una vez cada 15 días. */
+export const USERNAME_CHANGE_COOLDOWN_DAYS = 15;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Desde cuándo se puede volver a cambiar el username; `null` = ya se puede. */
+export function usernameChangeAvailableAt(changedAt: Date | null, now = new Date()): Date | null {
+  if (!changedAt) return null;
+  const availableAt = new Date(changedAt.getTime() + USERNAME_CHANGE_COOLDOWN_DAYS * DAY_MS);
+  return availableAt > now ? availableAt : null;
+}
 
 const PROFILE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -155,6 +167,16 @@ export class MeView extends UserPublicView {
       '`null` si no hay solicitud pendiente.',
   })
   requestedAccountType: AccountType | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Desde cuándo se puede volver a cambiar el username (espera de 15 días tras cada cambio). ' +
+      '`null` = ya se puede cambiar.',
+  })
+  usernameChangeAvailableAt: string | null;
 }
 
 @Injectable()
@@ -227,6 +249,56 @@ export class UsersService {
     });
     const publicView = await this.buildView(updated, userId);
     return this.toMe(updated, publicView);
+  }
+
+  /**
+   * Cambia el username (`PATCH /api/users/me/username`). Una vez cada 15 días: el primer cambio
+   * tras el registro siempre se permite. El username viejo queda libre en el acto (los links
+   * viejos `/u/<viejo>` dejan de funcionar; no hay redirección).
+   */
+  async changeUsername(userId: string, username: string): Promise<MeView> {
+    const user = await this.requireById(userId);
+    if (user.username === username) return this.getMe(userId);
+
+    const availableAt = usernameChangeAvailableAt(user.usernameChangedAt);
+    if (availableAt) {
+      throw new ForbiddenException({
+        message: `Podrás volver a cambiar tu username el ${availableAt.toLocaleDateString('es-CO', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'America/Bogota',
+        })}.`,
+        code: 'USERNAME_CHANGE_COOLDOWN',
+        availableAt: availableAt.toISOString(),
+      });
+    }
+
+    const taken = await this.prisma.user.findUnique({ where: { username } });
+    if (taken) {
+      throw new ConflictException({
+        message: 'Ese username ya está en uso',
+        code: 'USERNAME_TAKEN',
+      });
+    }
+
+    try {
+      const updated = await this.prisma.user.update({
+        where: { id: userId },
+        data: { username, usernameChangedAt: new Date() },
+      });
+      const publicView = await this.buildView(updated, userId);
+      return this.toMe(updated, publicView);
+    } catch (error) {
+      // Carrera con otro registro/cambio que tomó el mismo username entre el chequeo y el update.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException({
+          message: 'Ese username ya está en uso',
+          code: 'USERNAME_TAKEN',
+        });
+      }
+      throw error;
+    }
   }
 
   presignAvatar(userId: string, dto: PresignAvatarDto): Promise<PresignAvatarResponseDto> {
@@ -489,6 +561,8 @@ export class UsersService {
       email: user.email,
       role: user.role,
       requestedAccountType: user.requestedAccountType,
+      usernameChangeAvailableAt:
+        usernameChangeAvailableAt(user.usernameChangedAt ?? null)?.toISOString() ?? null,
     };
   }
 

@@ -9,6 +9,7 @@ import { ConfirmAvatarDto } from './dto/confirm-avatar.dto';
 import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
+import { UpdateUsernameDto } from './dto/update-username.dto';
 import { UserAccountsService } from './user-accounts.service';
 import { MeView, UserPublicView, UsersService } from './users.service';
 
@@ -32,6 +33,13 @@ export class UsersController {
   @ApiOkResponse({ type: MeView })
   updateMe(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateMeDto) {
     return this.usersService.updateMe(user.id, dto);
+  }
+
+  /** Cambia el username: una vez cada 15 días (`403 USERNAME_CHANGE_COOLDOWN`, `409 USERNAME_TAKEN`). */
+  @Patch('me/username')
+  @ApiOkResponse({ type: MeView })
+  changeUsername(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateUsernameDto) {
+    return this.usersService.changeUsername(user.id, dto.username);
   }
 
   /**

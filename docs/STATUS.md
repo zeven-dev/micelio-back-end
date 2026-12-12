@@ -18,6 +18,15 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Cambiar username cada 15 días (tarea)
+- **Listo:** `PATCH /api/users/me/username` (`UsersService.changeUsername`), columna
+  `User.usernameChangedAt` (migración `20261212060000_add_username_changed_at`), `Me` expone
+  `usernameChangeAvailableAt`. Errores con `code`: `USERNAME_CHANGE_COOLDOWN` (403, trae
+  `availableAt`) y `USERNAME_TAKEN` (409). Pruebas en `users.service.spec.ts`; openapi exportado.
+- **Falta:** redirección de `/u/<viejo>` al nuevo (no se guardan usernames anteriores).
+- **Necesito:** nada.
+- **Sigue:** web y app lo consumen en Editar perfil (rama `claude/project-thread-h1csj0`).
+
 ### 2026-12-12 — Publicar sin carpeta y fuera MinIO (tarea)
 - **Listo:** `FileAsset.ownerId` + `folderId` opcional (migración
   `20261212040057_file_owner_optional_folder`, con backfill). `POST /api/files/presign` y
