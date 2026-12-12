@@ -41,6 +41,13 @@ describe('S3StorageService.getSignedDownload', () => {
   });
 });
 
+describe('S3StorageService.getSignedUploadUrl', () => {
+  it('no agrega un checksum CRC32 de cuerpo vacío a la URL de subida', async () => {
+    const url = await buildService().getSignedUploadUrl('k.jpg', 'image/jpeg');
+    expect(url).not.toMatch(/x-amz-checksum-crc32|x-amz-sdk-checksum-algorithm/i);
+  });
+});
+
 describe('S3StorageService.headObject', () => {
   it('traduce un 403 de S3 a 502 con la causa', async () => {
     const service = buildService();

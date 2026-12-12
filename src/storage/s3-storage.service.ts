@@ -34,6 +34,12 @@ export class S3StorageService implements StorageService {
       region: this.configService.get<string>('s3.region'),
       endpoint: endpoint || undefined,
       forcePathStyle: this.configService.get<boolean>('s3.forcePathStyle') ?? false,
+      // El SDK v3 (≥ 3.729) agrega por defecto un checksum CRC32 a cada PUT. En una URL
+      // **prefirmada** ese checksum se calcula sobre un cuerpo vacío (`x-amz-checksum-crc32=
+      // AAAAAA==`) y S3 rechaza el binario real que sube el cliente. Solo cuando la operación lo
+      // exige, no siempre.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: this.configService.get<string>('s3.accessKeyId')!,
         secretAccessKey: this.configService.get<string>('s3.secretAccessKey')!,

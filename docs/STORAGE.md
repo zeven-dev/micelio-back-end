@@ -79,7 +79,7 @@ algunos `<video>`/canvas fallan al leer:
   {
     "AllowedOrigins": ["http://localhost:5173", "https://TU-DOMINIO"],
     "AllowedMethods": ["GET", "HEAD", "PUT"],
-    "AllowedHeaders": ["Content-Type"],
+    "AllowedHeaders": ["*"],
     "ExposeHeaders": ["ETag"],
     "MaxAgeSeconds": 3600
   }
@@ -116,4 +116,5 @@ de S3 (`SignatureDoesNotMatch`, `AccessDenied`…).
 | Imágenes `403` al rato de abrir la app | URLs vencidas: revisar `AWS_S3_DOWNLOAD_URL_EXPIRES_IN` y si las credenciales son temporales. |
 | App en teléfono no sube ni ve imágenes | URLs con `localhost`: el `.env` aún apunta a MinIO. Desde 2026-12-12 no hay MinIO: usa un bucket de AWS (`micelio-dev`). |
 | Imagen HEIC no se ve en la web | Chrome/Firefox no muestran HEIC; la app pide JPEG al picker. |
+| `PUT` falla con `BadDigest`/`XAmzContentChecksumMismatch`, o la URL trae `x-amz-checksum-crc32=AAAAAA==` | Checksum CRC32 por defecto del SDK v3 sobre cuerpo vacío. Corregido 2026-12-12 con `requestChecksumCalculation: 'WHEN_REQUIRED'` en `S3StorageService`. |
 | Lo publicado no aparece en el home | Corregido 2026-12-12: el home ahora incluye lo propio. |
