@@ -7,6 +7,10 @@ leer el historial de git.
 
 ```
 
+### 2026-12-12 — Script para promover ADMIN (tarea)
+- **Listo:** `npm run admin:create -- --email <correo> [--role ADMIN|SUPPORT|USER]` (`scripts/set-role.ts`); cierra sus sesiones.
+- **Falta:** nada. **Necesito:** `DATABASE_URL` del entorno. **Sigue:** ver `src/admin/AGENTS.md`.
+
 ### 2026-12-12 — Admin etapa 2: reportes, moderación, baja definitiva y soporte (cierre de etapa, back-end)
 - **Listo:** migración `20261212171357_admin_stage2_reports_support`. `src/reports` (`POST /api/reports`: post, nota, comentario, usuario, mensaje; 1 por objetivo y reportero, 20/24 h), `src/support` (tickets del usuario, máx. 3 abiertos), `src/moderation` (cola `/api/admin/reports`, `resolve` con DISMISS/WARN/HIDE/SUSPEND/BAN, `support-grants`, bandeja `/api/admin/tickets`, `content/unhide`, `users/:id/ban|unban`, job `TeardownService`). Ocultar = `hiddenAt/hiddenReason` en `posts`, `comments`, `messages`, filtrado en feed, explore, búsqueda, perfil, notas, guardados, likes y comentarios; el autor ve `hidden`. Notificaciones de sistema (`REPORT_UPDATE`, `CONTENT_HIDDEN`, `MODERATION_WARNING`, `TICKET_REPLY`, `TICKET_CLOSED`; `actor: null`, `refId`). SUPPORT: tickets sin grant; cola solo con grant `REPORTS`; solo DISMISS/WARN; nunca ve copias de chat.
 - **Falta:** ámbitos `USERS`/`CONTENT`/`LIBRARY` del `SupportGrant` (el enum solo tiene `REPORTS`), métricas, bibliotecas en solo lectura, reportes de más tipos (market, grupos). El job de desmonte no usa lock distribuido (idempotente, pero con varias instancias puede repetir el borrado en S3).
