@@ -14,7 +14,7 @@ describe('ModerationService', () => {
   let accounts: Record<string, jest.Mock>;
   let admin: Record<string, jest.Mock>;
   let events: { emit: jest.Mock };
-  let prisma: { report: { updateMany: jest.Mock } };
+  let prisma: { report: { updateMany: jest.Mock }; user: { findUnique: jest.Mock } };
 
   const report = (over: Record<string, unknown> = {}) => ({
     id: 'r1',
@@ -61,7 +61,10 @@ describe('ModerationService', () => {
       suspend: jest.fn().mockResolvedValue({}),
     };
     events = { emit: jest.fn() };
-    prisma = { report: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } };
+    prisma = {
+      report: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      user: { findUnique: jest.fn().mockResolvedValue({ role: Role.USER }) },
+    };
     service = new ModerationService(
       prisma as never,
       reports as never,
@@ -96,6 +99,30 @@ describe('ModerationService', () => {
       expect(accounts.ban).not.toHaveBeenCalled();
     },
   );
+
+  it('nadie resuelve un reporte sobre sí mismo o hecho por él (ni descartar)', async () => {
+    reports.getOrFail.mockResolvedValue(report({ targetOwnerId: SUPPORT.id }));
+    await expect(
+      service.resolve(SUPPORT, 'r1', { action: ModerationAction.DISMISS }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    reports.getOrFail.mockResolvedValue(report({ reporterId: ADMIN.id }));
+    await expect(
+      service.resolve(ADMIN, 'r1', { action: ModerationAction.DISMISS }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(reports.close).not.toHaveBeenCalled();
+  });
+
+  it('no se advierte ni se oculta a un ADMIN; descartar sí', async () => {
+    prisma.user.findUnique.mockResolvedValue({ role: Role.ADMIN });
+    await expect(
+      service.resolve(SUPPORT, 'r1', { action: ModerationAction.WARN, userMessage: 'x' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.resolve(ADMIN, 'r1', { action: ModerationAction.HIDE, userMessage: 'x' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await service.resolve(SUPPORT, 'r1', { action: ModerationAction.DISMISS });
+    expect(reports.close).toHaveBeenCalledTimes(1);
+  });
 
   it('ocultar: oculta el post, avisa al autor, audita y avisa al reportero', async () => {
     await service.resolve(ADMIN, 'r1', {

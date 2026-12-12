@@ -284,7 +284,7 @@ export class UserAccountsService {
   async unban(userId: string): Promise<void> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { status: true, teardownDoneAt: true },
+      select: { status: true, teardownDoneAt: true, teardownAt: true },
     });
     if (!user) throw new NotFoundException('Usuario no encontrado');
     if (user.status !== AccountStatus.BANNED) {
@@ -295,8 +295,14 @@ export class UserAccountsService {
         'El contenido de esta cuenta ya se desmontó; no se puede revertir',
       );
     }
-    await this.prisma.user.update({
-      where: { id: userId },
+    // Atómico: solo antes de `teardownAt` (después el job puede estar borrando archivos).
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        status: AccountStatus.BANNED,
+        teardownDoneAt: null,
+        teardownAt: { gt: new Date() },
+      },
       data: {
         status: AccountStatus.ACTIVE,
         statusReason: null,
@@ -305,6 +311,9 @@ export class UserAccountsService {
         tokenVersion: { increment: 1 },
       },
     });
+    if (count === 0) {
+      throw new ConflictException('El plazo para revertir esta baja ya venció');
+    }
   }
 
   /** Cuentas dadas de baja cuyo desmonte ya venció y aún no corrió (nunca un ADMIN). */
@@ -344,7 +353,7 @@ export class UserAccountsService {
    * sola transacción.
    */
   async teardown(userId: string): Promise<void> {
-    const anonymous = `eliminado-${userId.slice(0, 8)}`;
+    const anonymous = `eliminado-${userId}`;
     await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user || user.status !== AccountStatus.BANNED || user.teardownDoneAt) return;

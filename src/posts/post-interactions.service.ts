@@ -546,5 +546,16 @@ export class PostInteractionsService {
           ? { hiddenAt: null, hiddenReason: null }
           : { hiddenAt: new Date(), hiddenReason: reason },
     });
+    if (reason !== null) {
+      // El texto oculto no debe sobrevivir en Actividad: se borran los avisos del comentario
+      // y de sus respuestas (que se ocultan junto con la raíz).
+      const replies = await this.prisma.comment.findMany({
+        where: { parentId: commentId },
+        select: { id: true },
+      });
+      this.eventEmitter.emit(DOMAIN_EVENTS.COMMENT_DELETED, {
+        commentIds: [commentId, ...replies.map((reply) => reply.id)],
+      } satisfies CommentDeletedEvent);
+    }
   }
 }

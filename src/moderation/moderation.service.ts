@@ -185,9 +185,18 @@ export class ModerationService {
         throw new BadRequestException('Una suspensión temporal no puede pasar de un año');
       }
     }
-    if (dto.action === ModerationAction.SUSPEND || dto.action === ModerationAction.BAN) {
-      if (report.targetOwnerId === actor.id) {
-        throw new BadRequestException('No puedes sancionar tu propia cuenta');
+    // Nadie resuelve un reporte sobre sí mismo ni uno que él mismo hizo (ni siquiera descartarlo).
+    if (report.targetOwnerId === actor.id || report.reporterId === actor.id) {
+      throw new ForbiddenException('No puedes resolver un reporte en el que participas');
+    }
+    // Un ADMIN solo se modera por otro canal: ni advertir, ocultar ni suspender desde la cola.
+    if (dto.action !== ModerationAction.DISMISS) {
+      const owner = await this.prisma.user.findUnique({
+        where: { id: report.targetOwnerId },
+        select: { role: true },
+      });
+      if (owner?.role === Role.ADMIN) {
+        throw new BadRequestException('No se puede sancionar a una cuenta de administración');
       }
     }
   }

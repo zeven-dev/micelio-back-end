@@ -360,4 +360,17 @@ describe('PostInteractionsService', () => {
       );
     });
   });
+
+  describe('setCommentHidden', () => {
+    it('al ocultar emite comment.deleted con la raíz y sus respuestas; al restaurar no', async () => {
+      prisma.comment.findMany.mockResolvedValue([{ id: 'reply-1' }]);
+      await service.setCommentHidden('comment-1', 'acoso');
+      expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.COMMENT_DELETED, {
+        commentIds: ['comment-1', 'reply-1'],
+      });
+      events.emit.mockClear();
+      await service.setCommentHidden('comment-1', null);
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -12,6 +12,7 @@ leer el historial de git.
 - **Falta:** ámbitos `USERS`/`CONTENT`/`LIBRARY` del `SupportGrant` (el enum solo tiene `REPORTS`), métricas, bibliotecas en solo lectura, reportes de más tipos (market, grupos). El job de desmonte no usa lock distribuido (idempotente, pero con varias instancias puede repetir el borrado en S3).
 - **Necesito:** `TEARDOWN_DELAY_DAYS` (30) y `TEARDOWN_JOB_ENABLED` (true) en producción; correr `prisma migrate deploy`.
 - **Sigue:** web y app consumen el contrato (`npm run sync:api`); etapa 3 (vistas de chats ya existe solo-ADMIN).
+- **Revisión Opus (ronda 1):** corregido: avisos de comentario oculto se borran de Actividad (`setCommentHidden` emite `comment.deleted`), nadie resuelve reportes propios ni sanciona/advierte a un ADMIN desde la cola, `unban` solo antes de `teardownAt` (atómico) y el desmonte usa el uuid completo. Deuda anotada: `postsCount`/`notesCount` del perfil cuentan lo oculto; `resolve` no deshace efectos laterales si falla la auditoría; tope de 20 reportes/3 tickets no es atómico; un SUPPORT puede atender su propio ticket; `CONTENT_HIDDEN` dice "tu publicación" también para comentarios/mensajes.
 
 ### AAAA-MM-DD — <tarea o fase> (tarea | cierre de fase)
 - **Listo:** qué quedó funcionando y dónde (módulos, endpoints, migraciones).
