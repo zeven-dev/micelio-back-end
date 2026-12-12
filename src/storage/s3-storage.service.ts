@@ -9,7 +9,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Injectable } from '@nestjs/common';
+import { BadGatewayException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SignedDownload, StorageService } from './storage.service';
 
@@ -97,7 +97,7 @@ export class S3StorageService implements StorageService {
       if (error instanceof NotFound) {
         return null;
       }
-      throw error;
+      throw toStorageError(error);
     }
   }
 
@@ -139,4 +139,25 @@ export class S3StorageService implements StorageService {
 
     return deleted;
   }
+}
+
+/**
+ * Un fallo de S3 llega al cliente como `502` con la causa legible, no como un `500` genérico:
+ * casi siempre es configuración del bucket (credenciales, región, permisos), y así se ve en la
+ * app sin tener que leer los logs del servidor. Ver `docs/STORAGE.md`, "Diagnóstico rápido".
+ */
+function toStorageError(error: unknown): BadGatewayException {
+  const name = error instanceof Error ? error.name : 'Desconocido';
+  const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+  const hint =
+    status === 403
+      ? 'revisa las credenciales y los permisos IAM (s3:GetObject, s3:ListBucket)'
+      : status === 301 || name === 'PermanentRedirect'
+        ? 'AWS_REGION no coincide con la región del bucket'
+        : name === 'NoSuchBucket'
+          ? 'el bucket de AWS_S3_BUCKET no existe'
+          : 'revisa la configuración S3 del servidor';
+  return new BadGatewayException(
+    `El almacenamiento respondió con error (${name}${status ? ` ${status}` : ''}): ${hint}`,
+  );
 }

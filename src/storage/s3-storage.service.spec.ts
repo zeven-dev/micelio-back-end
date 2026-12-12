@@ -41,6 +41,21 @@ describe('S3StorageService.getSignedDownload', () => {
   });
 });
 
+describe('S3StorageService.headObject', () => {
+  it('traduce un 403 de S3 a 502 con la causa', async () => {
+    const service = buildService();
+    const failure = Object.assign(new Error('Forbidden'), {
+      name: 'Forbidden',
+      $metadata: { httpStatusCode: 403 },
+    });
+    (service as unknown as { client: { send: jest.Mock } }).client.send = jest
+      .fn()
+      .mockRejectedValue(failure);
+
+    await expect(service.headObject('k.jpg')).rejects.toThrow(/403.*permisos IAM/);
+  });
+});
+
 describe('storage-keys', () => {
   it('cuelga todo del prefijo del usuario y toma la extensión del mimeType', () => {
     expect(libraryFileKey('u1', 'f1', 'image/jpeg')).toMatch(

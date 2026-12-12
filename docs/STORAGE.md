@@ -104,6 +104,11 @@ sobre un objeto inexistente da `403` en vez de `404` y el confirm responde `500`
 
 ## Diagnóstico rápido
 
+Desde 2026-12-12 un fallo de S3 en el servidor (p. ej. el `HeadObject` del confirm) responde
+`502` con la causa en `message` ("El almacenamiento respondió con error (Forbidden 403): …"), y la
+app/web lo muestran tal cual. Si el `PUT` directo del cliente falla, la app muestra el código
+de S3 (`SignatureDoesNotMatch`, `AccessDenied`…).
+
 | Síntoma | Causa probable |
 | --- | --- |
 | Web: la subida falla con error de red / CORS en consola | Falta la política CORS o el origen de la web no está en `AllowedOrigins`. |
