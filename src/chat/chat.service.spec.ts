@@ -14,6 +14,7 @@ import { SocialService } from '../social/social.service';
 import { StorageService } from '../storage/storage.service';
 import { UsersService } from '../users/users.service';
 import { ChatService, orderedPair } from './chat.service';
+import { ChatRealtimeService } from './realtime/chat-realtime.service';
 
 const ME = 'user-b';
 const ADA = 'user-a'; // ADA < ME: el par queda (ADA, ME)
@@ -69,6 +70,7 @@ describe('ChatService', () => {
     jest.Mock
   >;
   let events: { emit: jest.Mock };
+  let realtime: { emitToUser: jest.Mock; emitToConversation: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -115,6 +117,7 @@ describe('ChatService', () => {
       delete: jest.fn().mockResolvedValue(undefined),
     };
     events = { emit: jest.fn() };
+    realtime = { emitToUser: jest.fn(), emitToConversation: jest.fn() };
     const config = {
       get: jest.fn((key: string) => (key === 'uploads.maxImageMb' ? 1 : 300)),
     };
@@ -126,6 +129,7 @@ describe('ChatService', () => {
       config as unknown as ConfigService,
       events as unknown as EventEmitter2,
       storage as unknown as StorageService,
+      realtime as unknown as ChatRealtimeService,
     );
   });
 
@@ -488,6 +492,104 @@ describe('ChatService', () => {
       prisma.$queryRaw.mockResolvedValue([{ count: 2 }]);
       prisma.conversation.count.mockResolvedValue(4);
       expect(await service.unreadCount(ME)).toEqual({ count: 2, requests: 4 });
+    });
+  });
+
+  describe('tiempo real (sockets)', () => {
+    const emitsTo = (userId: string, event: string) =>
+      realtime.emitToUser.mock.calls.filter(([id, name]) => id === userId && name === event);
+
+    it('enviar: message:new a ambos y conversation:updated con la vista de cada uno', async () => {
+      await service.send(ME, CONV, { text: 'hola' });
+      for (const user of [ME, ADA]) {
+        expect(emitsTo(user, 'message:new')).toHaveLength(1);
+        expect(emitsTo(user, 'conversation:updated')).toHaveLength(1);
+        expect(emitsTo(user, 'unread:count')).toHaveLength(1);
+      }
+      expect(emitsTo(ADA, 'message:new')[0][2]).toMatchObject({
+        conversationId: CONV,
+        message: { text: 'hola' },
+      });
+      // Cada uno recibe SU vista (peer distinto), no la del otro.
+      expect(emitsTo(ME, 'conversation:updated')[0][2].conversation.peer.id).toBe(ADA);
+      expect(emitsTo(ADA, 'conversation:updated')[0][2].conversation.peer.id).toBe(ME);
+    });
+
+    it('primer mensaje sin follow mutuo: request:new solo al receptor', async () => {
+      social.areMutual.mockResolvedValue(false);
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ lastMessageAt: null, status: ConversationStatus.PENDING, requesterId: ME }),
+      );
+      prisma.conversation.update.mockImplementation(async (args: { data: object }) =>
+        conversation({ ...args.data, lastMessageAt: NOW }),
+      );
+      await service.send(ME, CONV, { text: 'hola' });
+      expect(emitsTo(ADA, 'request:new')).toHaveLength(1);
+      expect(emitsTo(ME, 'request:new')).toHaveLength(0);
+      expect(emitsTo(ADA, 'request:new')[0][2].conversation.isRequest).toBe(true);
+    });
+
+    it('rechazar: el solicitante NO recibe ningún evento; solo quien rechazó', async () => {
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ status: ConversationStatus.PENDING, requesterId: ADA }),
+      );
+      await service.decline(ME, CONV);
+      expect(emitsTo(ME, 'request:declined')).toHaveLength(1);
+      expect(realtime.emitToUser.mock.calls.filter(([id]) => id === ADA)).toHaveLength(0);
+    });
+
+    it('aceptar: request:accepted al solicitante y conversation:updated a ambos', async () => {
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ status: ConversationStatus.PENDING, requesterId: ADA }),
+      );
+      prisma.conversation.update.mockResolvedValue(
+        conversation({ status: ConversationStatus.ACTIVE, requesterId: ADA }),
+      );
+      await service.accept(ME, CONV);
+      expect(emitsTo(ADA, 'request:accepted')).toHaveLength(1);
+      expect(emitsTo(ME, 'request:accepted')).toHaveLength(0);
+      expect(emitsTo(ADA, 'conversation:updated')).toHaveLength(1);
+      expect(emitsTo(ME, 'conversation:updated')).toHaveLength(1);
+    });
+
+    it('leer: "Visto" al otro, pero no a un solicitante que espera', async () => {
+      await service.markRead(ME, CONV);
+      expect(emitsTo(ADA, 'conversation:read')).toHaveLength(1);
+      realtime.emitToUser.mockClear();
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ status: ConversationStatus.PENDING, requesterId: ADA }),
+      );
+      await service.markRead(ME, CONV);
+      expect(emitsTo(ADA, 'conversation:read')).toHaveLength(0);
+      expect(emitsTo(ME, 'unread:count')).toHaveLength(1);
+    });
+
+    it('borrar: message:deleted a ambos', async () => {
+      prisma.message.findUnique.mockResolvedValue(message());
+      prisma.conversation.findUnique.mockResolvedValue(conversation());
+      await service.deleteMessage(ME, 'm-1');
+      expect(emitsTo(ME, 'message:deleted')).toHaveLength(1);
+      expect(emitsTo(ADA, 'message:deleted')).toHaveLength(1);
+    });
+
+    it('un fallo del socket no rompe la petición REST', async () => {
+      realtime.emitToUser.mockImplementation(() => {
+        throw new Error('socket caído');
+      });
+      await expect(service.send(ME, CONV, { text: 'hola' })).resolves.toMatchObject({
+        text: 'hola',
+      });
+    });
+
+    it('typing: se entrega salvo a un solicitante en espera; no participante = 404', async () => {
+      expect(await service.getTypingAudience(ME, CONV)).toEqual({ deliver: true });
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ status: ConversationStatus.PENDING, requesterId: ADA }),
+      );
+      expect(await service.getTypingAudience(ME, CONV)).toEqual({ deliver: false });
+      prisma.conversation.findFirst.mockResolvedValue(null);
+      await expect(service.getTypingAudience(EVE, CONV)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.assertParticipant(EVE, CONV)).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 

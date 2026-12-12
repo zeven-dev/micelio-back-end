@@ -173,6 +173,7 @@ dos clientes van a consumir, un canal de tiempo real que no existe en el proyect
 biblioteca) — una decisión de arquitectura fácil de romper por accidente al implementar. El
 bloque D cierra además la **pregunta abierta #1** de `PRODUCT.md` (grupales o solo 1 a 1) con el
 dueño. Gateway, REST del historial y toda la UI de los clientes: Sonnet 5.
+- [x] **v1.1 (2026-12-12): chat en tiempo real con socket.io** (`/chat`, JWT en el handshake, rooms por usuario y conversación, typing, Visto, solicitudes, contador). Redis adapter documentado, no implementado.
 - [x] **v1 (2026-12-12): módulo `chat` por REST + polling** — 1 a 1, texto + imagen, solicitudes, no leídos/Visto, borrado propio, lectura admin auditada. Sin WebSocket (decisión en `PROCESSES.md`). Pendiente de la fase: gateway/push, audio/video, compartir posts, grupales.
 - [ ] **Módulo `chat`** (diseño original): gateway WebSocket (socket.io) autenticado con access token;
   `Conversation`, `ConversationParticipant`, `Message`, `ChatAttachment` (**separado de

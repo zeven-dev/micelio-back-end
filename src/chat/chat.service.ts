@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Logger,
   PayloadTooLargeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -24,6 +25,8 @@ import { SocialService } from '../social/social.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.service';
 import { chatImageKey, chatImagePrefix } from '../storage/storage-keys';
 import { UsersService } from '../users/users.service';
+import { CHAT_EVENTS } from './realtime/chat-events';
+import { ChatRealtimeService } from './realtime/chat-realtime.service';
 import {
   AdminConversationDto,
   AdminMessageDto,
@@ -76,6 +79,8 @@ function previewOf(body: string | null): string | null {
  */
 @Injectable()
 export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly usersService: UsersService,
@@ -84,6 +89,7 @@ export class ChatService {
     private readonly configService: ConfigService,
     private readonly eventEmitter: EventEmitter2,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
+    private readonly realtime: ChatRealtimeService,
   ) {}
 
   // ───────────────────────── Conversaciones ─────────────────────────
@@ -185,11 +191,24 @@ export class ChatService {
   }
 
   async markRead(meId: string, conversationId: string): Promise<ReadDto> {
-    await this.requireParticipant(meId, conversationId);
+    const conversation = await this.requireParticipant(meId, conversationId);
     const lastReadAt = new Date();
     await this.prisma.conversationParticipant.updateMany({
       where: { conversationId, userId: meId },
       data: { lastReadAt },
+    });
+    await this.publish(async () => {
+      const peerId = this.peerOf(conversation, meId);
+      // El "Visto" no llega a un solicitante que aún espera (mismo criterio que `peerLastReadAt`).
+      if (!this.isWaitingRequester(conversation, peerId)) {
+        this.realtime.emitToUser(peerId, CHAT_EVENTS.CONVERSATION_READ, {
+          conversationId,
+          userId: meId,
+          lastReadAt,
+        });
+      }
+      await this.pushConversationTo(meId, conversation);
+      await this.pushUnreadTo(meId);
     });
     return { lastReadAt };
   }
@@ -200,6 +219,10 @@ export class ChatService {
     const updated = await this.prisma.conversation.update({
       where: { id: conversation.id },
       data: { status: ConversationStatus.ACTIVE },
+    });
+    await this.publish(async () => {
+      await this.pushConversation(updated, CHAT_EVENTS.REQUEST_ACCEPTED, updated.requesterId);
+      await this.pushUnread(updated);
     });
     return (await this.toConversationDtos(meId, [updated]))[0];
   }
@@ -213,6 +236,12 @@ export class ChatService {
     await this.prisma.conversation.update({
       where: { id: conversation.id },
       data: { status: ConversationStatus.DECLINED },
+    });
+    // Rechazo silencioso: solo se entera quien rechazó (sus otros dispositivos). El solicitante
+    // no recibe NINGÚN evento.
+    await this.publish(async () => {
+      this.realtime.emitToUser(meId, CHAT_EVENTS.REQUEST_DECLINED, { conversationId });
+      await this.pushUnreadTo(meId);
     });
     return { ok: true };
   }
@@ -268,7 +297,7 @@ export class ChatService {
     if (dto.imageKey) await this.assertImageUploaded(meId, conversationId, dto.imageKey);
 
     const now = new Date();
-    const [message] = await this.prisma.$transaction([
+    const [message, updatedConversation] = await this.prisma.$transaction([
       this.prisma.message.create({
         data: {
           conversationId,
@@ -298,7 +327,22 @@ export class ChatService {
       recipientIds: [peerId],
     };
     this.eventEmitter.emit(DOMAIN_EVENTS.MESSAGE_SENT, event);
-    return this.toMessageDto(message);
+    const messageDto = await this.toMessageDto(message);
+    await this.publish(async () => {
+      const firstMessage = conversation.lastMessageAt === null;
+      for (const userId of [conversation.userAId, conversation.userBId]) {
+        this.realtime.emitToUser(userId, CHAT_EVENTS.MESSAGE_NEW, {
+          conversationId,
+          message: messageDto,
+        });
+      }
+      await this.pushConversation(updatedConversation, null, null);
+      if (firstMessage && updatedConversation.status === ConversationStatus.PENDING) {
+        await this.pushConversationTo(peerId, updatedConversation, CHAT_EVENTS.REQUEST_NEW);
+      }
+      await this.pushUnread(updatedConversation);
+    });
+    return messageDto;
   }
 
   /** Borra (soft) un mensaje **propio**; el ajeno responde 404 para no confirmar que existe. */
@@ -308,6 +352,21 @@ export class ChatService {
     if (message.deletedAt) return { id: message.id, deletedAt: message.deletedAt };
     const deletedAt = new Date();
     await this.prisma.message.update({ where: { id: messageId }, data: { deletedAt } });
+    await this.publish(async () => {
+      const conversation = await this.prisma.conversation.findUnique({
+        where: { id: message.conversationId },
+      });
+      if (!conversation) return;
+      for (const userId of [conversation.userAId, conversation.userBId]) {
+        this.realtime.emitToUser(userId, CHAT_EVENTS.MESSAGE_DELETED, {
+          conversationId: message.conversationId,
+          messageId: message.id,
+          deletedAt,
+        });
+      }
+      await this.pushConversation(conversation, null, null);
+      await this.pushUnread(conversation);
+    });
     return { id: message.id, deletedAt };
   }
 
@@ -383,6 +442,76 @@ export class ChatService {
       }),
     );
     return { items, nextCursor };
+  }
+
+  // ───────────────────────── Tiempo real ─────────────────────────
+
+  /** Para el gateway: misma regla que REST (404 si no eres participante). */
+  async assertParticipant(userId: string, conversationId: string): Promise<void> {
+    await this.requireParticipant(userId, conversationId);
+  }
+
+  /**
+   * ¿Se le muestra a la otra parte que `userId` está escribiendo? No, si la otra parte es un
+   * solicitante que aún espera: sería una señal de lectura que el rechazo silencioso no permite.
+   */
+  async getTypingAudience(userId: string, conversationId: string): Promise<{ deliver: boolean }> {
+    const conversation = await this.requireParticipant(userId, conversationId);
+    return { deliver: !this.isWaitingRequester(conversation, this.peerOf(conversation, userId)) };
+  }
+
+  /** `userId` envió una solicitud con mensajes y el otro no la ha aceptado. */
+  private isWaitingRequester(conversation: Conversation, userId: string): boolean {
+    return (
+      conversation.status !== ConversationStatus.ACTIVE &&
+      conversation.requesterId === userId &&
+      conversation.lastMessageAt !== null
+    );
+  }
+
+  /** Un fallo de tiempo real nunca rompe la petición REST que ya se completó. */
+  private async publish(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.logger.warn(`No se pudo publicar por socket: ${String(error)}`);
+    }
+  }
+
+  /** `conversation:updated` a cada participante con SU vista; `alias` extra solo a `aliasTo`. */
+  private async pushConversation(
+    conversation: Conversation,
+    alias: string | null,
+    aliasTo: string | null,
+  ): Promise<void> {
+    for (const userId of [conversation.userAId, conversation.userBId]) {
+      await this.pushConversationTo(
+        userId,
+        conversation,
+        alias && userId === aliasTo ? alias : undefined,
+      );
+    }
+  }
+
+  private async pushConversationTo(
+    userId: string,
+    conversation: Conversation,
+    alias?: string,
+  ): Promise<void> {
+    const [dto] = await this.toConversationDtos(userId, [conversation]);
+    if (!dto) return;
+    this.realtime.emitToUser(userId, CHAT_EVENTS.CONVERSATION_UPDATED, { conversation: dto });
+    if (alias) this.realtime.emitToUser(userId, alias, { conversation: dto });
+  }
+
+  private async pushUnread(conversation: Conversation): Promise<void> {
+    for (const userId of [conversation.userAId, conversation.userBId]) {
+      await this.pushUnreadTo(userId);
+    }
+  }
+
+  private async pushUnreadTo(userId: string): Promise<void> {
+    this.realtime.emitToUser(userId, CHAT_EVENTS.UNREAD_COUNT, await this.unreadCount(userId));
   }
 
   // ───────────────────────── Internos ─────────────────────────

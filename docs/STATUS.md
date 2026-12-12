@@ -26,6 +26,12 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Fase 6 v1.1: chat con sockets (tarea, back-end)
+- **Listo:** `src/chat/realtime/` (gateway socket.io `/chat`, auth JWT con `validateSession` + revalidación cada 60 s, rooms por usuario y conversación, `typing`, emisión desde `ChatService` con el DTO de cada espectador, rechazo silencioso sin fugas). Deps: `@nestjs/websockets`, `@nestjs/platform-socket.io`, `socket.io` (dev: `socket.io-client`). Pruebas: `chat.gateway.spec.ts` (socket real), `socket-auth.service.spec.ts`, `chat.service.spec.ts`.
+- **Falta:** Redis adapter (documentado en `src/chat/AGENTS.md`, para varias instancias); push móvil; límite de conexiones por usuario.
+- **Necesito:** el proxy/balanceador debe permitir el upgrade a WebSocket en `/socket.io`; `CORS_ORIGIN` ya se reutiliza.
+- **Sigue:** clientes sin polling (app y web).
+
 ### 2026-12-12 — Fase 6 v1: chat (tarea, back-end)
 - **Listo:** módulo `src/chat/` (ver su `AGENTS.md`): `conversations`, `conversation_participants`, `messages` (migración `add_chat`), REST bajo `/api/chat` (lista inbox/solicitudes, abrir, mensajes por cursor, enviar con imagen opcional, presign, leído, aceptar/rechazar, borrar propio, `unread-count`) y `/api/admin/chat/*` (solo ADMIN, audita `CHAT_VIEWED`). `StorageKeys.chatImageKey`. `AdminService.recordChatView`. Tiempo real por polling (ver `PROCESSES.md`). Pruebas: `chat.service.spec.ts`. openapi regenerado.
 - **Falta:** WebSocket/push (gancho: evento `message.sent`); audio/video, compartir posts y grupales; borrado real de mensajes eliminados y limpieza S3 al cerrar cuenta; bloqueo de usuarios; vista de chats en el panel admin de los clientes.

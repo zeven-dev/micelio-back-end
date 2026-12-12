@@ -542,6 +542,12 @@ Staff (`/api/admin`):
 - `GET /admin/tickets?status` (por defecto OPEN), `GET /admin/tickets/:id`, `POST …/:id/messages`, `POST …/:id/close` (ADMIN y SUPPORT), `POST …/:id/reopen` (ADMIN).
 - `POST /admin/content/unhide { targetType, targetId, reason? }`, `POST /admin/users/:id/ban { reason }`, `POST /admin/users/:id/unban` (solo ADMIN).
 
+### Chat en tiempo real (socket.io, namespace `/chat`)
+- **Conexión:** `io(`${origin}/chat`, { auth: { token: <access token> } })` (path por defecto `/socket.io`). Sin token válido: `connect_error` con mensaje `unauthorized`. Al vencer o revocarse la sesión llega `session:expired` y el servidor corta: el cliente renueva el token por REST y reconecta. Todos los sockets de un usuario están en la room `user:{id}`.
+- **Cliente → servidor (con ack `{ ok }`):** `conversation:join {conversationId}` (solo participantes; la room `conversation:{id}` sirve para `typing`), `conversation:leave {conversationId}`, `typing {conversationId, typing: boolean}` (1/s; requiere haberse unido).
+- **Servidor → cliente:** `message:new {conversationId, message: Message}`, `message:deleted {conversationId, messageId, deletedAt}`, `conversation:updated {conversation: Conversation}` (la vista del receptor del evento), `conversation:read {conversationId, userId, lastReadAt}` ("Visto"), `request:new {conversation}` (al receptor de una solicitud), `request:accepted {conversation}` (al solicitante), `request:declined {conversationId}` (solo a los otros dispositivos de quien rechazó; el solicitante NUNCA recibe evento de rechazo), `unread:count {count, requests}`, `typing {conversationId, userId, typing}`, `session:expired`.
+- Las mutaciones (enviar, borrar, leer, aceptar, rechazar) siguen siendo REST; el socket notifica. Autorización idéntica a REST.
+
 ## `GET /api/feed` — algoritmo del home (especificación exacta)
 
 Determinista, sin ML, sin aleatoriedad: **mismo viewer + mismo estado de afinidad + mismo
