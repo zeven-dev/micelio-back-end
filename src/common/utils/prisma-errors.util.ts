@@ -8,3 +8,8 @@ import { Prisma } from '@prisma/client';
 export function isForeignKeyViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003';
 }
+
+/** Violación de unicidad (`P2002`): dos peticiones crearon lo mismo a la vez. */
+export function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}

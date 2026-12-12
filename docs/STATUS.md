@@ -18,6 +18,12 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Fase 6 v1: chat (tarea, back-end)
+- **Listo:** módulo `src/chat/` (ver su `AGENTS.md`): `conversations`, `conversation_participants`, `messages` (migración `add_chat`), REST bajo `/api/chat` (lista inbox/solicitudes, abrir, mensajes por cursor, enviar con imagen opcional, presign, leído, aceptar/rechazar, borrar propio, `unread-count`) y `/api/admin/chat/*` (solo ADMIN, audita `CHAT_VIEWED`). `StorageKeys.chatImageKey`. `AdminService.recordChatView`. Tiempo real por polling (ver `PROCESSES.md`). Pruebas: `chat.service.spec.ts`. openapi regenerado.
+- **Falta:** WebSocket/push (gancho: evento `message.sent`); audio/video, compartir posts y grupales; borrado real de mensajes eliminados y limpieza S3 al cerrar cuenta; bloqueo de usuarios; vista de chats en el panel admin de los clientes.
+- **Necesito:** correr `npm run prisma:deploy` en producción (la migración añade un valor al enum `AdminAuditAction`).
+- **Sigue:** clientes (app y web): Mensajes desde la cabecera de Inicio.
+
 ### 2026-12-12 — Fase 7 v1: notificaciones (tarea, back-end)
 - **Listo:** módulo `src/notifications/` (ver su `AGENTS.md`): tabla `notification_items` sin FKs (migración `add_notifications`), listener de eventos (`follow`/`unfollow`/`like`/`unlike`/`comment`/`comment.deleted`/`post.deleted`), `GET /api/notifications`, `/unread-count`, `POST /read-all`, `POST /:id/read`. Eventos nuevos en `src/events/domain-events.ts`; `UsersService.filterActiveUserIds`. Privacidad al leer en `adapters/notification-hydrator.ts`. Gancho de push: `channels/notification-channel.ts`. Pruebas: `notifications.*.spec.ts`, `notification-hydrator.spec.ts` y los specs de social/posts. openapi regenerado.
 - **Falta:** push y sockets; `message.sent`/`post.created`; "contenido oculto" (admin etapa 2) en el hidratador; `unread-count` cuenta filas crudas (puede exceder lo visible si un actor está suspendido).

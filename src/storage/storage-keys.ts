@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
  * users/{userId}/uploads/{uuid}.{ext}              subido al publicar, sin carpeta
  * users/{userId}/profile/avatar/{uuid}.{ext}       avatar
  * users/{userId}/profile/banner/{uuid}.{ext}       portada del perfil
+ * users/{userId}/chat/{conversationId}/{uuid}.{ext}  imagen enviada en un chat (del remitente)
  * ```
  *
  * Las keys son **inmutables**: un archivo nuevo es siempre un uuid nuevo (nunca se sobrescribe),
@@ -70,6 +71,15 @@ export function profileImagePrefix(userId: string, kind: ProfileImageKind): stri
 
 export function profileImageKey(userId: string, kind: ProfileImageKind, mimeType: string): string {
   return `${profileImagePrefix(userId, kind)}${randomUUID()}${extensionFor(mimeType)}`;
+}
+
+/** Imágenes de un chat: cuelgan del **remitente**, no de la conversación (un prefijo = un usuario). */
+export function chatImagePrefix(userId: string, conversationId: string): string {
+  return `${userPrefix(userId)}chat/${conversationId}/`;
+}
+
+export function chatImageKey(userId: string, conversationId: string, mimeType: string): string {
+  return `${chatImagePrefix(userId, conversationId)}${randomUUID()}${extensionFor(mimeType)}`;
 }
 
 /** `.jpg`, `.mp4`… o vacío si el tipo no está mapeado (el tipo real va en `Content-Type`). */

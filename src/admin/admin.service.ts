@@ -210,6 +210,28 @@ export class AdminService {
     };
   }
 
+  /**
+   * Deja rastro de que un admin leyó chats ajenos (`CHAT_VIEWED`). Lo llama `chat` en sus
+   * endpoints de solo lectura para admin: leer es una acción sensible y no puede ser invisible.
+   */
+  async recordChatView(
+    adminId: string,
+    targetType: 'USER' | 'CONVERSATION',
+    targetId: string,
+    metadata: Prisma.InputJsonObject = {},
+  ): Promise<void> {
+    await this.prisma.adminAuditLog.create({
+      data: {
+        actorId: adminId,
+        action: AdminAuditAction.CHAT_VIEWED,
+        targetType,
+        targetId,
+        reason: null,
+        metadata,
+      },
+    });
+  }
+
   private async audit(
     actorId: string,
     action: AdminAuditAction,

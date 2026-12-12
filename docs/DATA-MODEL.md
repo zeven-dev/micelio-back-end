@@ -422,6 +422,12 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 - **ChatAttachment**: `id, key S3, mimeType, size` — **separado de FileAsset** a propósito:
   los archivos de chat no aparecen en la biblioteca de publicaciones.
 
+### Fase 6 — Chat v1 (implementado 2026-12-12)
+- **`Conversation`** (`conversations`): `id, userAId, userBId` (par ordenado A<B, único; CHECK `A<>B`), `requesterId?`, `status` (`ACTIVE|PENDING|DECLINED`), `lastMessageAt?`, `createdAt`; FKs a `users` con cascade. *Por qué el par ordenado:* un único registro por pareja sin importar quién escribe primero.
+- **`ConversationParticipant`**: `conversationId, userId, lastReadAt?`, único por par. *Por qué:* no leídos y "Visto" por persona.
+- **`Message`** (`messages`): `id, conversationId, senderId, body?, imageKey?, imageWidth?, imageHeight?, createdAt, deletedAt?`; CHECK texto o imagen; índice `(conversationId, createdAt, id)`. `deletedAt` = borrado por su autor (soft: se conserva para moderación). Sin `FileAsset`: la imagen vive bajo `users/{senderId}/chat/{conversationId}/`.
+- `AdminAuditAction` gana `CHAT_VIEWED`. Migración `add_chat`.
+
 ### Fase 7 — Notificaciones (módulo extraíble) — v1 implementada (2026-12-12)
 - **Implementado como `NotificationItem`** (tabla `notification_items`): `id, recipientId, actorId, type (FOLLOW|FOLLOW_BACK|MUTUAL|LIKE|COMMENT|REPLY), postId?, commentId?, preview?, dedupeKey, readAt?, createdAt`, único `(recipientId, dedupeKey)`, sin FKs. Lo de abajo es el diseño original (`MESSAGE`/`POST` llegan con chat y push).
 - **Notification** (tabla `notification_items`, prefijo propio): `id, recipientId,
@@ -463,6 +469,7 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 
 | Fecha | Cambio | Motivo |
 | --- | --- | --- |
+| 2026-12-12 | Chat v1: `Conversation`, `ConversationParticipant`, `Message`, enum `ConversationStatus`, `AdminAuditAction.CHAT_VIEWED` (migración `add_chat`) | Fase 6, mensajes directos |
 | 2026-08-31 | Documento creado con el modelo actual (User, Folder, FileAsset) y el objetivo | Punto de partida de la documentación del proyecto |
 | 2026-08-31 | Modelo objetivo ampliado: `isPublic` (privado por defecto), `Follow` con favoritos, ajustes de feed (layout/columnas/espaciado), likes con lista visible al dueño, `Notification` sin FKs (extraíble), fases renumeradas | Decisiones del dueño del producto (ver `PRODUCT.md`) |
 | 2026-08-31 | `tags` en Post; nueva Fase 5 con `UserAffinity` y `UserTagAffinity` (módulo `ranking`); fases posteriores renumeradas (+1) | Decisión del dueño: ranking personalizado por interacciones |

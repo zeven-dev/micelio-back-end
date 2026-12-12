@@ -6,6 +6,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
+import { ChatModule } from './chat/chat.module';
 import configuration from './config/configuration';
 import { envValidationSchema } from './config/env.validation';
 import { FilesModule } from './files/files.module';
@@ -37,6 +38,7 @@ import { UsersModule } from './users/users.module';
     SocialModule,
     SearchModule,
     NotificationsModule,
+    ChatModule,
     AdminModule,
   ],
   controllers: [AppController],

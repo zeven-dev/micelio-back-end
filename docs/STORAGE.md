@@ -23,6 +23,7 @@ Todo lo de un usuario cuelga de `users/{userId}/`:
 | --- | --- | --- |
 | `users/{userId}/folders/{folderId}/{uuid}.{ext}` | Archivo de biblioteca (lo usan posts y notas) | `files` |
 | `users/{userId}/uploads/{uuid}.{ext}` | Subido directo al publicar, **sin carpeta**; se borra con la publicación | `files` |
+| `users/{userId}/chat/{conversationId}/{uuid}.{ext}` | Imagen enviada en un chat (del remitente; sin `FileAsset`) | `chat` |
 | `users/{userId}/profile/avatar/{uuid}.{ext}` | Avatar | `users` |
 | `users/{userId}/profile/banner/{uuid}.{ext}` | Portada del perfil | `users` |
 

@@ -515,6 +515,15 @@ en tabs; mezclarlos obligaría a rankear dos formas de contenido incomparables e
 - `Notification`: `{ id, type: FOLLOW|FOLLOW_BACK|MUTUAL|LIKE|COMMENT|REPLY, createdAt, readAt|null, actor: UserPublic, post: { id, kind, thumbnailUrl|null, title|null }|null, commentPreview|null }`. `post` es `null` en los tipos de follow; `commentPreview` solo en `COMMENT`/`REPLY` (≤ 140 caracteres).
 - Semántica: seguir → `FOLLOW` al seguido; si el seguido ya seguía, `FOLLOW_BACK` a él y `MUTUAL` al que cierra el ciclo. Nunca a uno mismo; like repetido no duplica; quitar like/dejar de seguir/borrar comentario o publicación borra el aviso.
 
+### Chat — v1 (`/api/chat`, todo JWT; detalle en `src/chat/AGENTS.md`)
+- `GET /api/chat/conversations?box=inbox|requests&cursor&limit` → `{ items: Conversation[], nextCursor }`. `POST /api/chat/conversations {userId}` → `Conversation` (get-or-create). `GET /api/chat/conversations/:id`.
+- `Conversation`: `{ id, status: ACTIVE|PENDING|DECLINED, isRequest, requestedByMe, peer: UserPublic, lastMessage: { id, senderId, text|null, hasImage, deleted, createdAt }|null, unreadCount, peerLastReadAt|null, lastMessageAt|null, canSend }`. "Visto" = `message.createdAt <= peerLastReadAt`.
+- `GET /api/chat/conversations/:id/messages?cursor&limit` → `{ items: Message[] (más nuevos primero), nextCursor }`. `Message`: `{ id, conversationId, senderId, text|null, image: { url, expiresAt, width|null, height|null }|null, deleted, createdAt }` (eliminado = `deleted: true` sin `text`/`image`).
+- `POST /api/chat/conversations/:id/messages { text?, imageKey?, imageWidth?, imageHeight? }` → `Message` (≥ texto o imagen; texto ≤ 2000). `409` si eres el solicitante y ya enviaste tu mensaje. `POST …/images/presign { mimeType, size }` → `{ key, uploadUrl, expiresIn }`: `PUT` directo y luego enviar con `imageKey`.
+- `POST …/read` → `{ lastReadAt }`; `POST …/accept` → `Conversation`; `POST …/decline` → `{ ok }` (solo el receptor; `409` si no hay solicitud). `DELETE /api/chat/messages/:id` → `{ id, deletedAt }` (`404` si no es tuyo).
+- `GET /api/chat/unread-count` → `{ count, requests }` (conversaciones del inbox con no leídos; solicitudes recibidas).
+- Admin (solo ADMIN, auditado): `GET /api/admin/chat/users/:userId/conversations` → `{ items: { id, status, participants: UserPublic[], lastMessageAt }[], nextCursor }`; `GET /api/admin/chat/conversations/:id/messages` → mensajes con contenido aunque estén eliminados (`deletedAt`).
+
 ## `GET /api/feed` — algoritmo del home (especificación exacta)
 
 Determinista, sin ML, sin aleatoriedad: **mismo viewer + mismo estado de afinidad + mismo

@@ -448,6 +448,11 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   Cualquier ruta nueva que cambie esos campos debe actualizarlo (si no, la cuenta no se encuentra).
 - **Límite:** tope de 180 peticiones/min por cliente en estos dos endpoints (el global es 100).
 
+### Chat v1 (Fase 6)
+- **Qué:** `src/chat/` — conversaciones 1 a 1, mensajes con imagen opcional, solicitudes de mensaje, no leídos, borrado propio y lectura admin auditada. Contrato en `API-CONTRACTS.md` ("Chat") y reglas en `src/chat/AGENTS.md`.
+- **Tiempo real (decisión 2026-12-12): polling corto, no WebSocket.** *Por qué:* el producto no tiene sockets todavía; un gateway exige adaptador, handshake JWT propio y sticky sessions/Redis para escalar, y el polling reutiliza los guards y el JWT sin riesgo. Los clientes piden la primera página de mensajes cada 4 s con la conversación abierta (primer plano), la lista cada 15 s y `unread-count` cada 30 s y al enfocar. `message.sent` se emite en cada envío: es el gancho para un gateway/push posterior sin cambiar endpoints.
+- **Privacidad:** acceso por participante (404 si no); lectura ajena solo por `/api/admin/chat/*` (rol ADMIN, auditada como `CHAT_VIEWED`).
+
 ### Manejo transversal de peticiones
 - **Módulos:** `src/common`, `src/main.ts`
 - **Qué:** `TransformInterceptor` envuelve las respuestas, `HttpExceptionFilter` normaliza los

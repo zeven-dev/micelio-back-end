@@ -104,7 +104,7 @@ feed** también quedó en `posts` y no en `social` (desviación documentada en `
 ponerlo en `social` habría hecho circular la dependencia con `posts`).
 
 Módulos futuros planificados (ver `docs/ROADMAP.md` y `docs/ARCHITECTURE.md`):
-`ranking` (afinidad y ranking personalizado, solo eventos), `chat` (WebSockets),
+`ranking` (afinidad y ranking personalizado, solo eventos), `chat` (v1 hecho: REST + polling; sockets después),
 `notifications` (**extraíble**), `market`, `search`, `groups` (profesores). `admin` se amplía
 en la Fase 11 (hoy solo tiene el endpoint de rol).
 
