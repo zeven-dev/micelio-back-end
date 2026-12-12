@@ -857,10 +857,26 @@ export class PostsService {
     const last = page[page.length - 1];
     // El `Post` completo (medios firmados, contadores…) se arma con `findManyByIdsForViewer`:
     // la fila de `saved_posts` solo tiene el `postId`.
-    const posts = await this.findManyByIdsForViewer(
+    const found = await this.findManyByIdsForViewer(
       page.map((row) => row.postId),
       userId,
     );
+    // Un guardado de una cuenta que dejó de ser visible (privada sin follow mutuo, baneada o
+    // suspendida) no se muestra, igual que en notificaciones.
+    const authorIds = [...new Set([...found.values()].map((post) => post.author.id))];
+    const activeAuthors = await this.usersService.filterActiveUserIds(authorIds);
+    const canView = new Map<string, boolean>(
+      await Promise.all(
+        authorIds.map(
+          async (id) =>
+            [
+              id,
+              activeAuthors.has(id) && (await this.usersService.canViewContentOf(id, userId)),
+            ] as const,
+        ),
+      ),
+    );
+    const posts = new Map([...found].filter(([, post]) => canView.get(post.author.id)));
 
     return {
       items: page.flatMap((row): SavedPostItemDto[] => {
