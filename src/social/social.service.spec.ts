@@ -69,7 +69,35 @@ describe('SocialService', () => {
       expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.USER_FOLLOWED, {
         followerId: VIEWER,
         followedId: ADA.id,
+        isFollowBack: false,
       });
+    });
+
+    it('marca isFollowBack cuando el seguido ya seguía a quien sigue ahora', async () => {
+      prisma.follow.findUnique
+        .mockResolvedValueOnce(null) // la arista propia aún no existe
+        .mockResolvedValueOnce({ id: 'reverse-1' }); // la inversa sí
+
+      await service.follow(VIEWER, 'ada');
+
+      expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.USER_FOLLOWED, {
+        followerId: VIEWER,
+        followedId: ADA.id,
+        isFollowBack: true,
+      });
+    });
+
+    it('emite user.unfollowed solo si había arista que borrar', async () => {
+      await service.unfollow(VIEWER, 'ada');
+      expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.USER_UNFOLLOWED, {
+        followerId: VIEWER,
+        followedId: ADA.id,
+      });
+
+      events.emit.mockClear();
+      prisma.follow.deleteMany.mockResolvedValue({ count: 0 });
+      await service.unfollow(VIEWER, 'ada');
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     // Idempotente por contrato: repetir el POST no duplica ni vuelve a notificar.

@@ -222,7 +222,25 @@ describe('PostInteractionsService', () => {
         postId: POST_ID,
         postAuthorId: ADA.id,
         authorId: VIEWER,
+        parentCommentAuthorId: null,
+        body: 'Hola',
       });
+    });
+
+    it('la respuesta lleva al autor del comentario respondido en el evento', async () => {
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'root-1',
+        postId: POST_ID,
+        parentId: null,
+        authorId: 'bob-1',
+      });
+
+      await service.createComment(POST_ID, VIEWER, { body: 'Re', parentId: 'root-1' });
+
+      expect(events.emit).toHaveBeenCalledWith(
+        DOMAIN_EVENTS.COMMENT_CREATED,
+        expect.objectContaining({ parentCommentAuthorId: 'bob-1' }),
+      );
     });
 
     // Un solo nivel de profundidad (decisión #12 de PRODUCT.md): responder a una respuesta
@@ -310,6 +328,23 @@ describe('PostInteractionsService', () => {
 
       expect(prisma.comment.delete).toHaveBeenCalledWith({ where: { id: 'root-1' } });
       expect(prisma.comment.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('emite comment.deleted con el comentario y sus respuestas (para limpiar avisos)', async () => {
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'root-1',
+        postId: POST_ID,
+        authorId: VIEWER,
+        body: 'x',
+        parentId: null,
+      });
+      prisma.comment.findMany.mockResolvedValue([{ id: 'r1' }, { id: 'r2' }]);
+
+      await service.removeComment('root-1', VIEWER);
+
+      expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.COMMENT_DELETED, {
+        commentIds: ['root-1', 'r1', 'r2'],
+      });
     });
 
     it('404 al borrar un comentario ajeno inexistente', async () => {

@@ -6,7 +6,7 @@ lógica**. Ver `docs/ARCHITECTURE.md` ("Eventos de dominio como columna vertebra
 ## Piezas
 - `domain-events.ts` — `DOMAIN_EVENTS` (nombres: `post.created`, `post.liked`, `post.unliked`,
   `post.saved`, `post.unsaved`, `post.shared`, `comment.created`, `message.sent`,
-  `user.followed`, `folder.deleted`) y una interfaz de payload por evento.
+  `user.followed`, `user.unfollowed`, `post.deleted`, `comment.deleted`, `folder.deleted`) y una interfaz de payload por evento.
 - `EventEmitterModule.forRoot()` se registra en `src/app.module.ts` (global); este módulo no
   tiene un `.module.ts` propio porque no expone providers, solo tipos.
 
@@ -34,3 +34,9 @@ lógica**. Ver `docs/ARCHITECTURE.md` ("Eventos de dominio como columna vertebra
   consumidores a la vez.
 - Los payloads llevan lo necesario para que `notifications` (módulo extraíble, sin FKs) no tenga
   que consultar otros dominios: preferir ids + datos denormalizados sobre relaciones.
+
+## Notificaciones v1 (2026-12-12)
+- `notifications` ya consume `user.followed` (con `isFollowBack`), `user.unfollowed`,
+  `post.liked/unliked`, `comment.created` (con `parentCommentAuthorId` y `body`),
+  `comment.deleted` (ids del comentario y sus respuestas) y `post.deleted`. Detalle en
+  `src/notifications/AGENTS.md`.

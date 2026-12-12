@@ -15,6 +15,9 @@ export const DOMAIN_EVENTS = {
   COMMENT_CREATED: 'comment.created',
   MESSAGE_SENT: 'message.sent',
   USER_FOLLOWED: 'user.followed',
+  USER_UNFOLLOWED: 'user.unfollowed',
+  POST_DELETED: 'post.deleted',
+  COMMENT_DELETED: 'comment.deleted',
   FOLDER_DELETED: 'folder.deleted',
 } as const;
 
@@ -67,6 +70,20 @@ export interface CommentCreatedEvent {
   postId: string;
   postAuthorId: string;
   authorId: string;
+  /** Autor del comentario al que se responde; `null` si es un comentario raíz. */
+  parentCommentAuthorId: string | null;
+  /** Texto del comentario (recortado por quien lo consume) para el aviso. */
+  body: string;
+}
+
+/** Un comentario se borró; `commentIds` incluye sus respuestas (se van en cascada). */
+export interface CommentDeletedEvent {
+  commentIds: string[];
+}
+
+/** Una publicación (o nota) se borró. */
+export interface PostDeletedEvent {
+  postId: string;
 }
 
 export interface MessageSentEvent {
@@ -77,6 +94,13 @@ export interface MessageSentEvent {
 }
 
 export interface UserFollowedEvent {
+  followerId: string;
+  followedId: string;
+  /** `true` si `followedId` ya seguía a `followerId`: el follow cierra un ciclo mutuo. */
+  isFollowBack: boolean;
+}
+
+export interface UserUnfollowedEvent {
   followerId: string;
   followedId: string;
 }

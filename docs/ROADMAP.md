@@ -186,7 +186,8 @@ FKs, comunicación solo por eventos, su plan de extracción escrito). Esa discip
 un solo atajo —una FK "que no molesta a nadie"— y recuperarla después cuesta la extracción
 entera. El bloque D fija esas fronteras; el resto (listeners, API de lectura, namespace de socket,
 centro de notificaciones en los clientes) es Sonnet 5.
-- [ ] **Módulo `notifications`** siguiendo al pie de la letra `ARCHITECTURE.md`: solo consume
+- [x] **v1 (2026-12-12): módulo `notifications` sin push ni sockets** — follow/follow-back/mutual, like, comentario, respuesta; REST de lectura; gancho `NotificationChannel` listo para push. Pendiente de la fase: `message.sent`/`post.created`, namespace de socket y push.
+- [ ] **Módulo `notifications`** (diseño completo) siguiendo al pie de la letra `ARCHITECTURE.md`: solo consume
   eventos (`post.liked`, `comment.created`, `message.sent`, `post.created`, `user.followed`),
   tablas con prefijo propio y sin FKs, API de lectura + namespace de socket propio, y su
   `AGENTS.md` con el **plan de extracción** a microservicio documentado.

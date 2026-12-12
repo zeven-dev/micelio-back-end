@@ -1,0 +1,130 @@
+import { NotificationType } from '@prisma/client';
+import { NotificationsListener } from './notifications.listener';
+import { NotificationsService } from './notifications.service';
+
+describe('NotificationsListener', () => {
+  let listener: NotificationsListener;
+  let service: {
+    create: jest.Mock;
+    removeByDedupeKey: jest.Mock;
+    removeFollowNotifications: jest.Mock;
+    removeByComments: jest.Mock;
+    removeByPost: jest.Mock;
+  };
+
+  beforeEach(() => {
+    service = {
+      create: jest.fn().mockResolvedValue(null),
+      removeByDedupeKey: jest.fn().mockResolvedValue(undefined),
+      removeFollowNotifications: jest.fn().mockResolvedValue(undefined),
+      removeByComments: jest.fn().mockResolvedValue(undefined),
+      removeByPost: jest.fn().mockResolvedValue(undefined),
+    };
+    listener = new NotificationsListener(service as unknown as NotificationsService);
+  });
+
+  describe('follow', () => {
+    it('un follow normal avisa solo al seguido (FOLLOW)', async () => {
+      await listener.onFollowed({ followerId: 'a', followedId: 'b', isFollowBack: false });
+      expect(service.create).toHaveBeenCalledTimes(1);
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'b', actorId: 'a', type: NotificationType.FOLLOW }),
+      );
+    });
+
+    it('seguir de vuelta avisa a ambas partes (FOLLOW_BACK al primero, MUTUAL a quien cierra)', async () => {
+      await listener.onFollowed({ followerId: 'b', followedId: 'a', isFollowBack: true });
+      expect(service.create).toHaveBeenCalledTimes(2);
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'a',
+          actorId: 'b',
+          type: NotificationType.FOLLOW_BACK,
+        }),
+      );
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'b', actorId: 'a', type: NotificationType.MUTUAL }),
+      );
+    });
+
+    it('dejar de seguir limpia los avisos del par', async () => {
+      await listener.onUnfollowed({ followerId: 'a', followedId: 'b' });
+      expect(service.removeFollowNotifications).toHaveBeenCalledWith('a', 'b');
+    });
+  });
+
+  describe('like', () => {
+    it('avisa al autor del post con clave por (post, actor)', async () => {
+      await listener.onLiked({ postId: 'p', postAuthorId: 'owner', userId: 'u', tags: [] });
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'owner',
+          actorId: 'u',
+          type: NotificationType.LIKE,
+          postId: 'p',
+          dedupeKey: 'like:p:u',
+        }),
+      );
+    });
+
+    it('quitar el like borra el aviso con la misma clave', async () => {
+      await listener.onUnliked({ postId: 'p', postAuthorId: 'owner', userId: 'u', tags: [] });
+      expect(service.removeByDedupeKey).toHaveBeenCalledWith('owner', 'like:p:u');
+    });
+  });
+
+  describe('comentarios', () => {
+    const base = {
+      commentId: 'c',
+      postId: 'p',
+      postAuthorId: 'owner',
+      authorId: 'u',
+      body: 'hola',
+    };
+
+    it('un comentario raíz avisa al dueño del post (COMMENT) con vista previa', async () => {
+      await listener.onCommented({ ...base, parentCommentAuthorId: null });
+      expect(service.create).toHaveBeenCalledTimes(1);
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'owner',
+          type: NotificationType.COMMENT,
+          commentId: 'c',
+          preview: 'hola',
+        }),
+      );
+    });
+
+    it('una respuesta avisa al autor respondido (REPLY) y al dueño del post (COMMENT)', async () => {
+      await listener.onCommented({ ...base, parentCommentAuthorId: 'bob' });
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'bob', type: NotificationType.REPLY }),
+      );
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'owner', type: NotificationType.COMMENT }),
+      );
+    });
+
+    it('si el dueño del post es el respondido, recibe solo REPLY (nunca dos avisos)', async () => {
+      await listener.onCommented({ ...base, parentCommentAuthorId: 'owner' });
+      expect(service.create).toHaveBeenCalledTimes(1);
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'owner', type: NotificationType.REPLY }),
+      );
+    });
+
+    it('borrar comentario o post limpia sus avisos', async () => {
+      await listener.onCommentDeleted({ commentIds: ['c', 'r'] });
+      expect(service.removeByComments).toHaveBeenCalledWith(['c', 'r']);
+      await listener.onPostDeleted({ postId: 'p' });
+      expect(service.removeByPost).toHaveBeenCalledWith('p');
+    });
+  });
+
+  it('un fallo al crear el aviso no se propaga al productor del evento', async () => {
+    service.create.mockRejectedValue(new Error('db caída'));
+    await expect(
+      listener.onLiked({ postId: 'p', postAuthorId: 'owner', userId: 'u', tags: [] }),
+    ).resolves.toBeUndefined();
+  });
+});

@@ -46,6 +46,7 @@ tres módulos, `social` no importa `PostsModule`.
   `users` con Prisma. Es el único ciclo real del proyecto (ver `docs/ARCHITECTURE.md`).
 - Seguir es una **arista**, no un contador: nunca se materializan `followersCount` ni el follow
   mutuo. Si algún día el conteo pesa, se cachea aquí, no se duplica en `users`.
+- `user.followed` lleva `isFollowBack` (¿el seguido ya seguía al seguidor?) y se emite **solo al crear** la fila; `user.unfollowed`, solo si había arista que borrar.
 - `user.followed` se emite **solo al crear** la fila. Quien escuche (notificaciones Fase 7,
   ranking Fase 5) no debe recibir un aviso por cada reintento del cliente.
 - El **home feed no vive aquí** sino en `posts`, para no hacer circular la dependencia entre los

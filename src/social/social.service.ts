@@ -12,7 +12,7 @@ import {
   DEFAULT_PAGE_LIMIT,
 } from '../common/dto/cursor-pagination.dto';
 import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
-import { DOMAIN_EVENTS, UserFollowedEvent } from '../events/domain-events';
+import { DOMAIN_EVENTS, UserFollowedEvent, UserUnfollowedEvent } from '../events/domain-events';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { FollowStateDto, FollowerItemDto, FollowingItemDto } from './dto/follow-response.dto';
@@ -200,9 +200,16 @@ export class SocialService {
     const created = await this.prisma.follow.create({
       data: { followerId, followedId: target.id },
     });
+    // ¿El seguido ya seguía a quien sigue ahora? Entonces este follow cierra el ciclo mutuo y
+    // `notifications` avisa a ambas partes (decisión de producto: follow mutuo, sin solicitudes).
+    const reverse = await this.prisma.follow.findUnique({
+      where: { followerId_followedId: { followerId: target.id, followedId: followerId } },
+      select: { id: true },
+    });
     this.eventEmitter.emit(DOMAIN_EVENTS.USER_FOLLOWED, {
       followerId,
       followedId: target.id,
+      isFollowBack: reverse !== null,
     } satisfies UserFollowedEvent);
 
     return { following: true, isFavorite: created.isFavorite };
@@ -211,7 +218,15 @@ export class SocialService {
   async unfollow(followerId: string, username: string): Promise<FollowStateDto> {
     const target = await this.requireTarget(followerId, username);
     // `deleteMany` y no `delete`: dejar de seguir a quien no sigues no es un error.
-    await this.prisma.follow.deleteMany({ where: { followerId, followedId: target.id } });
+    const deleted = await this.prisma.follow.deleteMany({
+      where: { followerId, followedId: target.id },
+    });
+    if (deleted.count > 0) {
+      this.eventEmitter.emit(DOMAIN_EVENTS.USER_UNFOLLOWED, {
+        followerId,
+        followedId: target.id,
+      } satisfies UserUnfollowedEvent);
+    }
     return { following: false };
   }
 

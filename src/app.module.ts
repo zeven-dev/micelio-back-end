@@ -10,6 +10,7 @@ import configuration from './config/configuration';
 import { envValidationSchema } from './config/env.validation';
 import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PostsModule } from './posts/posts.module';
 import { SearchModule } from './search/search.module';
 import { SocialModule } from './social/social.module';
@@ -35,6 +36,7 @@ import { UsersModule } from './users/users.module';
     PostsModule,
     SocialModule,
     SearchModule,
+    NotificationsModule,
     AdminModule,
   ],
   controllers: [AppController],

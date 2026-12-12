@@ -508,6 +508,13 @@ visibilidad del viewer.
 opinión y el que busca una imagen no buscan lo mismo, y los clientes ya presentan los resultados
 en tabs; mezclarlos obligaría a rankear dos formas de contenido incomparables en una sola lista.
 
+### Notificaciones — v1 (`/api/notifications`, todo JWT)
+- `GET /api/notifications?cursor&limit` → `{ items: Notification[], nextCursor }`, más recientes primero. Los avisos de actores suspendidos o contenido no visible se omiten, así que una página puede traer menos de `limit` ítems sin ser la última: seguir paginando mientras `nextCursor` no sea `null`.
+- `GET /api/notifications/unread-count` → `{ count }`.
+- `POST /api/notifications/read-all` → `{ updated }`. `POST /api/notifications/:id/read` → `{ id, readAt }` (`404` si no es tuya; idempotente).
+- `Notification`: `{ id, type: FOLLOW|FOLLOW_BACK|MUTUAL|LIKE|COMMENT|REPLY, createdAt, readAt|null, actor: UserPublic, post: { id, kind, thumbnailUrl|null, title|null }|null, commentPreview|null }`. `post` es `null` en los tipos de follow; `commentPreview` solo en `COMMENT`/`REPLY` (≤ 140 caracteres).
+- Semántica: seguir → `FOLLOW` al seguido; si el seguido ya seguía, `FOLLOW_BACK` a él y `MUTUAL` al que cierra el ciclo. Nunca a uno mismo; like repetido no duplica; quitar like/dejar de seguir/borrar comentario o publicación borra el aviso.
+
 ## `GET /api/feed` — algoritmo del home (especificación exacta)
 
 Determinista, sin ML, sin aleatoriedad: **mismo viewer + mismo estado de afinidad + mismo
@@ -620,3 +627,4 @@ Con `q` presente, después de filtrar por visibilidad:
 | 2026-12-04 | Etapa 1 del admin: `accountType`/`isVerified` en `UserPublic`; `role` sin `TEACHER` y `requestedAccountType` en `Me`; `PATCH /api/users/me/account-type`; bloque `/api/admin` (usuarios, rol, suspensión, verificado, solicitudes de tipo, auditoría); `code`/`details` en el envelope de error; `tv` en los JWT. `PATCH /admin/users/:id/role` ahora devuelve `AdminUserDetail` en vez de `{ id, username, role }` | Decisiones del dueño sobre roles, tipos, suspensión y verificado (análisis del módulo admin) |
 | 2026-12-04 | Cuenta: `register` deja de devolver tokens; `login` responde `403 EMAIL_NOT_VERIFIED`; nuevos `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`; `code`/`details` opcionales en el envelope de error | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar/cambiar contraseña |
 | 2026-12-12 | Fase 9: `GET /api/search` (`users`/`posts`/`notes`) y `GET /api/explore` implementados con orden v1 (recencia) en vez de afinidad; `User.searchText` interno | La afinidad (Fase 5) aún no existe; los clientes ya pueden construir Buscar |
+| 2026-12-12 | Notificaciones v1: `GET /api/notifications`, `GET /api/notifications/unread-count`, `POST /api/notifications/read-all`, `POST /api/notifications/:id/read` | Decisión del dueño: follow mutuo notifica a ambas partes; llenar la pestaña Actividad |

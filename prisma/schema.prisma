@@ -415,3 +415,43 @@ model EmailCode {
   @@index([userId, purpose, createdAt])
   @@map("email_codes")
 }
+
+/// Fase 7 (v1): tipo de aviso del centro de actividad.
+/// `FOLLOW`: te empezaron a seguir. `FOLLOW_BACK`: quien seguías te siguió de vuelta (aviso al que
+/// siguió primero). `MUTUAL`: aviso a quien cerró el ciclo ("ahora se siguen"). `COMMENT`:
+/// comentario raíz en tu publicación. `REPLY`: respuesta a un comentario tuyo.
+enum NotificationType {
+  FOLLOW
+  FOLLOW_BACK
+  MUTUAL
+  LIKE
+  COMMENT
+  REPLY
+}
+
+/// Aviso para `recipientId` generado por `actorId`. **Sin FKs** a propósito (módulo extraíble,
+/// ver `docs/ARCHITECTURE.md`): guarda ids "en frío" y quien lee hidrata el actor y el post. Un
+/// usuario o post borrado deja filas huérfanas que la lectura descarta. `dedupeKey` + destinatario
+/// es único: es lo que hace idempotentes los likes repetidos y los reintentos.
+model NotificationItem {
+  id          String           @id @default(uuid())
+  recipientId String
+  actorId     String
+  type        NotificationType
+  postId      String?
+  commentId   String?
+  /// Texto del comentario (recortado) para pintar el aviso sin consultar `comments`.
+  preview     String?
+  dedupeKey   String
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  @@unique([recipientId, dedupeKey])
+  // Listado paginado del destinatario (más recientes primero, desempate por id).
+  @@index([recipientId, createdAt, id])
+  // Contador de no leídas y "marcar todas".
+  @@index([recipientId, readAt])
+  // Limpieza al borrar una publicación.
+  @@index([postId])
+  @@map("notification_items")
+}

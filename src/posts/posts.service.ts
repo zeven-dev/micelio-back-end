@@ -15,7 +15,7 @@ import {
   DEFAULT_PAGE_LIMIT,
 } from '../common/dto/cursor-pagination.dto';
 import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
-import { DOMAIN_EVENTS, PostCreatedEvent } from '../events/domain-events';
+import { DOMAIN_EVENTS, PostCreatedEvent, PostDeletedEvent } from '../events/domain-events';
 import { FilesService, LibraryAssetRef } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SocialService } from '../social/social.service';
@@ -403,6 +403,7 @@ export class PostsService {
   async remove(id: string, authorId: string): Promise<void> {
     const post = await this.findOwnedOrFail(id, authorId);
     await this.prisma.post.delete({ where: { id } });
+    this.eventEmitter.emit(DOMAIN_EVENTS.POST_DELETED, { postId: id } satisfies PostDeletedEvent);
     // Como en Instagram: los archivos subidos directo al publicar (sin carpeta) se van con la
     // publicación; los de la biblioteca se quedan.
     await this.filesService.removeUnusedLoose(fileAssetIdsOf(post), authorId);

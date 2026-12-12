@@ -422,7 +422,8 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 - **ChatAttachment**: `id, key S3, mimeType, size` — **separado de FileAsset** a propósito:
   los archivos de chat no aparecen en la biblioteca de publicaciones.
 
-### Fase 7 — Notificaciones (módulo extraíble)
+### Fase 7 — Notificaciones (módulo extraíble) — v1 implementada (2026-12-12)
+- **Implementado como `NotificationItem`** (tabla `notification_items`): `id, recipientId, actorId, type (FOLLOW|FOLLOW_BACK|MUTUAL|LIKE|COMMENT|REPLY), postId?, commentId?, preview?, dedupeKey, readAt?, createdAt`, único `(recipientId, dedupeKey)`, sin FKs. Lo de abajo es el diseño original (`MESSAGE`/`POST` llegan con chat y push).
 - **Notification** (tabla `notification_items`, prefijo propio): `id, recipientId,
   type (MESSAGE|COMMENT|LIKE|POST|FOLLOW), actorId?, postId?, messageId?, payload Json,
   readAt?, createdAt`. **Sin FKs hacia otros dominios** (ids "en frío" + payload denormalizado)

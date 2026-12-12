@@ -489,6 +489,17 @@ export class UsersService {
     return this.socialService.canView(owner, viewerId);
   }
 
+  /** De estos ids, los que son cuentas en pie (no suspendidas vigentes, ni baneadas). */
+  async filterActiveUserIds(ids: string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: unique }, ...activeAccountWhere() },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
+  }
+
   /** De un conjunto de usuarios, cuáles son públicos. Lo usa el home feed para su stream S. */
   async filterPublicIds(ids: string[]): Promise<string[]> {
     if (ids.length === 0) return [];

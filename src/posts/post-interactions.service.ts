@@ -15,6 +15,7 @@ import {
 import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
 import {
   CommentCreatedEvent,
+  CommentDeletedEvent,
   DOMAIN_EVENTS,
   PostLikedEvent,
   PostSavedEvent,
@@ -290,12 +291,15 @@ export class PostInteractionsService {
     const post = await this.requireVisiblePost(postId, authorId);
 
     let parentId: string | null = null;
+    let parentCommentAuthorId: string | null = null;
     if (dto.parentId) {
       const parent = await this.prisma.comment.findUnique({ where: { id: dto.parentId } });
       if (!parent || parent.postId !== postId) {
         throw new NotFoundException('Comentario padre no encontrado');
       }
       parentId = parent.parentId ?? parent.id;
+      // El aviso de respuesta va a quien escribió el comentario al que se contesta (no al raíz).
+      parentCommentAuthorId = parent.authorId;
     }
 
     const comment = await this.prisma.comment.create({
@@ -307,6 +311,8 @@ export class PostInteractionsService {
       postId,
       postAuthorId: post.authorId,
       authorId,
+      parentCommentAuthorId,
+      body: comment.body,
     } satisfies CommentCreatedEvent);
 
     const authors = await this.usersService.getPublicViewsByIds([authorId], authorId);
@@ -386,7 +392,15 @@ export class PostInteractionsService {
   /** Borra un comentario propio. Si es raíz, sus respuestas caen en cascada (`onDelete: Cascade`). */
   async removeComment(commentId: string, authorId: string): Promise<void> {
     await this.requireOwnedComment(commentId, authorId, 'borrar');
+    // Las respuestas caen por cascada: sus avisos también deben irse.
+    const replies = await this.prisma.comment.findMany({
+      where: { parentId: commentId },
+      select: { id: true },
+    });
     await this.prisma.comment.delete({ where: { id: commentId } });
+    this.eventEmitter.emit(DOMAIN_EVENTS.COMMENT_DELETED, {
+      commentIds: [commentId, ...replies.map((reply) => reply.id)],
+    } satisfies CommentDeletedEvent);
   }
 
   /** Carga el comentario, valida que el post siga siendo visible y que el viewer sea el autor. */
