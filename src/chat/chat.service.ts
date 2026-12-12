@@ -238,7 +238,9 @@ export class ChatService {
     dto: PresignChatImageDto,
   ): Promise<PresignResponseDto> {
     const conversation = await this.requireParticipant(meId, conversationId);
-    await this.assertAvailable(this.peerOf(conversation, meId));
+    const peerId = this.peerOf(conversation, meId);
+    await this.assertAvailable(peerId);
+    await this.resolveStatusForSend(conversation, meId, peerId);
     if (!ALLOWED_IMAGE_MIMES.includes(dto.mimeType.toLowerCase())) {
       throw new BadRequestException('Solo se pueden enviar imágenes JPG, PNG, WEBP, GIF o HEIC');
     }
@@ -330,9 +332,11 @@ export class ChatService {
       conditions.push({
         OR: [{ lastMessageAt: { lt: at } }, { lastMessageAt: at, id: { lt: cursor.id } }],
       });
-    } else {
-      await this.adminService.recordChatView(adminId, 'USER', userId);
     }
+    // Se audita **cada** petición (el cursor es manipulable: no puede ser un atajo sin rastro).
+    await this.adminService.recordChatView(adminId, 'USER', userId, {
+      page: query.cursor ? 'next' : 'first',
+    });
     const rows = await this.prisma.conversation.findMany({
       where: { AND: conditions },
       orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
@@ -367,11 +371,10 @@ export class ChatService {
       where: { id: conversationId },
     });
     if (!conversation) throw new NotFoundException('Conversación no encontrada');
-    if (!query.cursor) {
-      await this.adminService.recordChatView(adminId, 'CONVERSATION', conversationId, {
-        participants: [conversation.userAId, conversation.userBId],
-      });
-    }
+    await this.adminService.recordChatView(adminId, 'CONVERSATION', conversationId, {
+      participants: [conversation.userAId, conversation.userBId],
+      page: query.cursor ? 'next' : 'first',
+    });
     const { page, nextCursor } = await this.pageMessages(conversationId, query);
     const items = await Promise.all(
       page.map(async (message): Promise<AdminMessageDto> => {
@@ -403,6 +406,7 @@ export class ChatService {
   ): Promise<Conversation> {
     const conversation = await this.requireParticipant(meId, conversationId);
     const isRecipient =
+      conversation.lastMessageAt !== null &&
       conversation.status !== ConversationStatus.ACTIVE &&
       conversation.requesterId !== null &&
       conversation.requesterId !== meId;
@@ -525,11 +529,16 @@ export class ChatService {
     const [views, active, lastMessages, peerParts, unread] = await Promise.all([
       this.usersService.getPublicViewsByIds(peerIds, meId),
       this.usersService.filterActiveUserIds(peerIds),
-      this.prisma.message.findMany({
-        where: { conversationId: { in: ids } },
-        orderBy: [{ conversationId: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
-        distinct: ['conversationId'],
-      }),
+      // Uno por conversación con el índice (conversationId, createdAt, id): `distinct` de Prisma
+      // se resuelve en memoria y traería todos los mensajes.
+      Promise.all(
+        ids.map((conversationId) =>
+          this.prisma.message.findFirst({
+            where: { conversationId },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          }),
+        ),
+      ),
       this.prisma.conversationParticipant.findMany({
         where: { conversationId: { in: ids }, userId: { in: peerIds } },
         select: { conversationId: true, lastReadAt: true },
@@ -544,7 +553,9 @@ export class ChatService {
           AND (p."lastReadAt" IS NULL OR m."createdAt" > p."lastReadAt")
         GROUP BY m."conversationId"`,
     ]);
-    const lastBy = new Map(lastMessages.map((m) => [m.conversationId, m]));
+    const lastBy = new Map(
+      lastMessages.flatMap((m) => (m ? [[m.conversationId, m] as const] : [])),
+    );
     const readBy = new Map(peerParts.map((p) => [p.conversationId, p.lastReadAt]));
     const unreadBy = new Map(unread.map((u) => [u.conversationId, u.count]));
 
@@ -553,12 +564,16 @@ export class ChatService {
       const peerId = this.peerOf(conversation, meId);
       const peer = views.get(peerId);
       if (!peer) continue;
+      const hasMessages = conversation.lastMessageAt !== null;
       const requestedByMe = conversation.requesterId === meId;
       const open = conversation.status !== ConversationStatus.ACTIVE;
+      // Una conversación vacía no es solicitud: no delata que alguien abrió el chat.
       const isRequest =
+        hasMessages &&
         conversation.status === ConversationStatus.PENDING &&
         conversation.requesterId !== null &&
         !requestedByMe;
+      const waiting = requestedByMe && open;
       let canSend = active.has(peerId);
       if (canSend && open && requestedByMe && conversation.lastMessageAt !== null) {
         // Esperando respuesta: solo se vuelve a poder escribir si ya hay follow mutuo.
@@ -567,13 +582,17 @@ export class ChatService {
       const last = lastBy.get(conversation.id);
       dtos.push({
         id: conversation.id,
-        status: conversation.status,
+        // Rechazo silencioso: el solicitante sigue viendo PENDING y no ve cuándo leyó el otro.
+        status:
+          waiting && conversation.status === ConversationStatus.DECLINED
+            ? ConversationStatus.PENDING
+            : conversation.status,
         isRequest,
-        requestedByMe: requestedByMe && open,
+        requestedByMe: waiting && hasMessages,
         peer,
         lastMessage: last ? this.toLastMessage(last) : null,
         unreadCount: unreadBy.get(conversation.id) ?? 0,
-        peerLastReadAt: readBy.get(conversation.id) ?? null,
+        peerLastReadAt: waiting ? null : (readBy.get(conversation.id) ?? null),
         lastMessageAt: conversation.lastMessageAt,
         canSend,
       });

@@ -16,7 +16,7 @@
 | `POST /conversations/:id/accept` · `/decline` | Solo el receptor de la solicitud; si no, 409 |
 | `DELETE /messages/:id` | Borra (soft) un mensaje **propio**; ajeno = 404 |
 | `GET /unread-count` | `{count, requests}`; el badge muestra `count + requests` |
-| `GET /api/admin/chat/users/:userId/conversations`, `GET /api/admin/chat/conversations/:id/messages` | **Solo ADMIN**, solo lectura, audita `CHAT_VIEWED` en la primera página |
+| `GET /api/admin/chat/users/:userId/conversations`, `GET /api/admin/chat/conversations/:id/messages` | **Solo ADMIN**, solo lectura, audita `CHAT_VIEWED` en cada petición |
 
 ## Reglas
 

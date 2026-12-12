@@ -162,6 +162,12 @@ export class SendMessageDto {
 }
 
 export class PresignChatImageDto {
+  @ApiPropertyOptional({ example: 'foto.jpg' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  originalName?: string;
+
   @ApiProperty({ example: 'image/jpeg' })
   @IsString()
   @MinLength(1)

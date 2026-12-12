@@ -13,7 +13,7 @@ import { AdminConversationDto, AdminMessageDto } from './dto/chat.dto';
 
 /**
  * Lectura de chats ajenos para soporte y moderación. **Solo ADMIN** (no SUPPORT), solo lectura y
- * cada consulta (primera página) queda en la auditoría como `CHAT_VIEWED`.
+ * cada consulta (cada página) queda en la auditoría como `CHAT_VIEWED`.
  */
 @ApiTags('admin')
 @ApiBearerAuth()

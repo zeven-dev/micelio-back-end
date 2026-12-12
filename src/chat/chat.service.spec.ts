@@ -56,7 +56,7 @@ describe('ChatService', () => {
       'findUnique' | 'findFirst' | 'findMany' | 'create' | 'update' | 'count' | 'findUniqueOrThrow',
       jest.Mock
     >;
-    message: Record<'findMany' | 'findUnique' | 'create' | 'update', jest.Mock>;
+    message: Record<'findMany' | 'findFirst' | 'findUnique' | 'create' | 'update', jest.Mock>;
     conversationParticipant: Record<'findMany' | 'updateMany', jest.Mock>;
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
@@ -85,6 +85,7 @@ describe('ChatService', () => {
       },
       message: {
         findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn().mockResolvedValue(null),
         create: jest.fn(async (args: { data: Record<string, unknown> }) => message(args.data)),
         update: jest.fn(),
@@ -352,6 +353,43 @@ describe('ChatService', () => {
       );
     });
 
+    it('el rechazo es silencioso: el solicitante ve PENDING y no ve cuándo leyó el otro', async () => {
+      prisma.conversation.findMany.mockResolvedValue([
+        conversation({ status: ConversationStatus.DECLINED, requesterId: ME }),
+      ]);
+      prisma.conversationParticipant.findMany.mockResolvedValue([
+        { conversationId: CONV, lastReadAt: NOW },
+      ]);
+      const page = await service.listConversations(ME, {});
+      expect(page.items[0]).toMatchObject({
+        status: ConversationStatus.PENDING,
+        peerLastReadAt: null,
+        requestedByMe: true,
+      });
+    });
+
+    it('una conversación vacía no es solicitud para el otro ni se puede aceptar', async () => {
+      const empty = conversation({
+        status: ConversationStatus.PENDING,
+        requesterId: ADA,
+        lastMessageAt: null,
+      });
+      prisma.conversation.findFirst.mockResolvedValue(empty);
+      const dto = await service.getConversation(ME, CONV);
+      expect(dto).toMatchObject({ isRequest: false, requestedByMe: false });
+      await expect(service.accept(ME, CONV)).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('presign respeta el límite de la solicitud (409)', async () => {
+      social.areMutual.mockResolvedValue(false);
+      prisma.conversation.findFirst.mockResolvedValue(
+        conversation({ status: ConversationStatus.PENDING, requesterId: ME }),
+      );
+      await expect(
+        service.presignImage(ME, CONV, { mimeType: 'image/png', size: 10 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
     it('una conversación ACTIVE no tiene solicitud que resolver', async () => {
       await expect(service.accept(ME, CONV)).rejects.toBeInstanceOf(ConflictException);
     });
@@ -423,7 +461,7 @@ describe('ChatService', () => {
 
     it('arma la vista con último mensaje, no leídos y "visto" del otro', async () => {
       prisma.conversation.findMany.mockResolvedValue([conversation()]);
-      prisma.message.findMany.mockResolvedValue([message({ senderId: ADA, body: 'hey' })]);
+      prisma.message.findFirst.mockResolvedValue(message({ senderId: ADA, body: 'hey' }));
       prisma.$queryRaw.mockResolvedValue([{ conversationId: CONV, count: 3 }]);
       prisma.conversationParticipant.findMany.mockResolvedValue([
         { conversationId: CONV, lastReadAt: NOW },
@@ -460,23 +498,24 @@ describe('ChatService', () => {
       const page = await service.adminListMessages('admin-1', CONV, {});
       expect(admin.recordChatView).toHaveBeenCalledWith('admin-1', 'CONVERSATION', CONV, {
         participants: [ADA, ME],
+        page: 'first',
       });
       expect(page.items[0]).toMatchObject({ deleted: true, text: 'hola', deletedAt: NOW });
     });
 
-    it('no vuelve a auditar las páginas siguientes', async () => {
+    it('audita también las páginas con cursor (no hay atajo sin rastro)', async () => {
       prisma.conversation.findUnique.mockResolvedValue(conversation());
       const cursor = Buffer.from(JSON.stringify({ c: NOW.toISOString(), id: 'm-1' })).toString(
         'base64url',
       );
       await service.adminListMessages('admin-1', CONV, { cursor });
-      expect(admin.recordChatView).not.toHaveBeenCalled();
+      expect(admin.recordChatView).toHaveBeenCalledTimes(1);
     });
 
     it('lista las conversaciones de un usuario y audita', async () => {
       prisma.conversation.findMany.mockResolvedValue([conversation()]);
       const page = await service.adminListConversations('admin-1', ME, {});
-      expect(admin.recordChatView).toHaveBeenCalledWith('admin-1', 'USER', ME);
+      expect(admin.recordChatView).toHaveBeenCalledWith('admin-1', 'USER', ME, { page: 'first' });
       expect(page.items[0].participants).toHaveLength(2);
     });
 

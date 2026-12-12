@@ -5607,6 +5607,10 @@
       "PresignChatImageDto": {
         "type": "object",
         "properties": {
+          "originalName": {
+            "type": "string",
+            "example": "foto.jpg"
+          },
           "mimeType": {
             "type": "string",
             "example": "image/jpeg"
