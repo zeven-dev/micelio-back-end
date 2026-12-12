@@ -6,7 +6,7 @@ lógica**. Ver `docs/ARCHITECTURE.md` ("Eventos de dominio como columna vertebra
 ## Piezas
 - `domain-events.ts` — `DOMAIN_EVENTS` (nombres: `post.created`, `post.liked`, `post.unliked`,
   `post.saved`, `post.unsaved`, `post.shared`, `comment.created`, `message.sent`,
-  `user.followed`, `user.unfollowed`, `post.deleted`, `comment.deleted`, `folder.deleted`) y una interfaz de payload por evento.
+  `user.followed`, `user.unfollowed`, `post.deleted`, `comment.deleted`, `comment.updated`, `folder.deleted`) y una interfaz de payload por evento.
 - `EventEmitterModule.forRoot()` se registra en `src/app.module.ts` (global); este módulo no
   tiene un `.module.ts` propio porque no expone providers, solo tipos.
 

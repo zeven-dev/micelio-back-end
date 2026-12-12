@@ -16,6 +16,7 @@ import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
 import {
   CommentCreatedEvent,
   CommentDeletedEvent,
+  CommentUpdatedEvent,
   DOMAIN_EVENTS,
   PostLikedEvent,
   PostSavedEvent,
@@ -380,6 +381,10 @@ export class PostInteractionsService {
       where: { id: commentId },
       data: { body: dto.body },
     });
+    this.eventEmitter.emit(DOMAIN_EVENTS.COMMENT_UPDATED, {
+      commentId,
+      body: updated.body,
+    } satisfies CommentUpdatedEvent);
 
     const authors = await this.usersService.getPublicViewsByIds([authorId], authorId);
     const replyCounts =

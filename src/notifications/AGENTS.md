@@ -4,6 +4,7 @@
 extraíble** — reglas en `docs/ARCHITECTURE.md` ("`notifications`: módulo aislado y extraíble").
 
 ## Contrato (todo JWT, `/api`)
+
 - `GET /notifications?cursor&limit` → `{ items: Notification[], nextCursor }`, más recientes primero.
 - `GET /notifications/unread-count` → `{ count }` (el cliente lo consulta cada ~30 s y al enfocar).
 - `POST /notifications/read-all` → `{ updated }`.
@@ -13,16 +14,19 @@ extraíble** — reglas en `docs/ARCHITECTURE.md` ("`notifications`: módulo ais
   `LIKE`, `COMMENT` (comentario en tu publicación), `REPLY` (respuesta a tu comentario).
 
 ## Cómo se crean (solo por eventos, `notifications.listener.ts`)
-| Evento | Efecto |
-| --- | --- |
-| `user.followed` (`isFollowBack` false) | `FOLLOW` al seguido |
-| `user.followed` (`isFollowBack` true) | `FOLLOW_BACK` al seguido + `MUTUAL` al seguidor |
-| `user.unfollowed` | borra `FOLLOW`/`FOLLOW_BACK` del seguido y `MUTUAL` del seguidor |
-| `post.liked` / `post.unliked` | crea / borra `LIKE` al autor |
-| `comment.created` | `REPLY` al autor del comentario respondido; `COMMENT` al dueño del post salvo que ya reciba `REPLY` |
-| `comment.deleted` / `post.deleted` | borra los avisos que apuntan a ellos |
+
+| Evento                                 | Efecto                                                                                                   |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `user.followed` (`isFollowBack` false) | `FOLLOW` al seguido                                                                                      |
+| `user.followed` (`isFollowBack` true)  | `FOLLOW_BACK` al seguido + `MUTUAL` al seguidor                                                          |
+| `user.unfollowed`                      | borra `FOLLOW`/`FOLLOW_BACK`/`MUTUAL` del seguido (actor = quien deja de seguir) y `MUTUAL` del seguidor |
+| `post.liked` / `post.unliked`          | crea / borra `LIKE` al autor                                                                             |
+| `comment.created`                      | `REPLY` al autor del comentario respondido; `COMMENT` al dueño del post salvo que ya reciba `REPLY`      |
+| `comment.updated`                      | actualiza la vista previa de sus avisos                                                                  |
+| `comment.deleted` / `post.deleted`     | borra los avisos que apuntan a ellos                                                                     |
 
 ## Reglas
+
 - **Sin FKs** hacia otros dominios (`notification_items` guarda ids en frío). Un usuario/post
   borrado deja filas huérfanas que la lectura descarta.
 - **Nunca a uno mismo.** `@@unique([recipientId, dedupeKey])` hace idempotente un hecho repetido
@@ -32,12 +36,14 @@ extraíble** — reglas en `docs/ARCHITECTURE.md` ("`notifications`: módulo ais
   de actores suspendidos/baneados, de posts borrados, de autores suspendidos y de contenido que el
   destinatario ya no puede ver (`UsersService.canViewContentOf`). Cuando exista "contenido
   oculto" (admin etapa 2) se filtra **ahí**. Consecuencia: una página puede traer menos de `limit`
-  ítems sin ser la última, y `unread-count` cuenta filas crudas.
+  ítems sin ser la última (`list` relee hasta 5 veces para llenarla), y `unread-count` cuenta filas crudas.
+- **Límites conocidos v1:** un follow simultáneo de ambos lados puede dar `FOLLOW_BACK`+`MUTUAL` a los dos; dejar de seguir y volver a seguir genera un aviso nuevo (sin límite anti-spam). `COMMENT` también llega al dueño cuando otros responden entre sí en su publicación.
 - **Push (futuro):** `channels/notification-channel.ts` define `NotificationChannel` y el token
   `NOTIFICATION_CHANNELS` (lista vacía en v1). Implementar `deliver` y registrarlo en el módulo;
   `create` lo invoca tras insertar, con errores contenidos. No hay tabla de tokens de dispositivo aún.
 
 ## Plan de extracción a microservicio
+
 1. Mover `src/notifications/` y la tabla `notification_items` (+ enum `NotificationType`) al repo nuevo.
 2. Sustituir `EventEmitter2` por un broker (Redis/RabbitMQ) con los mismos nombres de evento
    de `src/events/domain-events.ts`.

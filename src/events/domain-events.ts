@@ -18,6 +18,7 @@ export const DOMAIN_EVENTS = {
   USER_UNFOLLOWED: 'user.unfollowed',
   POST_DELETED: 'post.deleted',
   COMMENT_DELETED: 'comment.deleted',
+  COMMENT_UPDATED: 'comment.updated',
   FOLDER_DELETED: 'folder.deleted',
 } as const;
 
@@ -79,6 +80,12 @@ export interface CommentCreatedEvent {
 /** Un comentario se borró; `commentIds` incluye sus respuestas (se van en cascada). */
 export interface CommentDeletedEvent {
   commentIds: string[];
+}
+
+/** El autor editó el texto de un comentario. */
+export interface CommentUpdatedEvent {
+  commentId: string;
+  body: string;
 }
 
 /** Una publicación (o nota) se borró. */

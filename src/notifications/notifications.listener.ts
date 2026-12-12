@@ -4,6 +4,7 @@ import { NotificationType } from '@prisma/client';
 import {
   CommentCreatedEvent,
   CommentDeletedEvent,
+  CommentUpdatedEvent,
   DOMAIN_EVENTS,
   PostDeletedEvent,
   PostLikedEvent,
@@ -114,6 +115,13 @@ export class NotificationsListener {
   onCommentDeleted(event: CommentDeletedEvent): Promise<void> {
     return this.safe('comment.deleted', () =>
       this.notifications.removeByComments(event.commentIds),
+    );
+  }
+
+  @OnEvent(DOMAIN_EVENTS.COMMENT_UPDATED)
+  onCommentUpdated(event: CommentUpdatedEvent): Promise<void> {
+    return this.safe('comment.updated', () =>
+      this.notifications.updatePreview(event.commentId, event.body),
     );
   }
 

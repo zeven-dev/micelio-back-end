@@ -117,7 +117,13 @@ describe('NotificationsService', () => {
             {
               recipientId: 't-1',
               actorId: 'f-1',
-              type: { in: [NotificationType.FOLLOW, NotificationType.FOLLOW_BACK] },
+              type: {
+                in: [
+                  NotificationType.FOLLOW,
+                  NotificationType.FOLLOW_BACK,
+                  NotificationType.MUTUAL,
+                ],
+              },
             },
             { recipientId: 'f-1', actorId: 't-1', type: NotificationType.MUTUAL },
           ],
@@ -160,6 +166,26 @@ describe('NotificationsService', () => {
       const second = prisma.notificationItem.findMany.mock.calls[1][0];
       expect(second.where.recipientId).toBe(ME);
       expect(second.where.OR).toHaveLength(2);
+    });
+
+    it('rellena la página cuando el hidratador descarta filas', async () => {
+      const rows = (ids: string[]) => ids.map((id) => row({ id }));
+      prisma.notificationItem.findMany
+        .mockResolvedValueOnce(rows(['n-4', 'n-3', 'n-2'])) // want 2 → hasMore
+        .mockResolvedValueOnce(rows(['n-2'])); // resto
+      hydrator.hydrate
+        .mockResolvedValueOnce([]) // todo filtrado
+        .mockImplementationOnce(async (_r: string, r: unknown[]) => r);
+
+      const page = await service.list(ME, { limit: 2 });
+
+      expect(prisma.notificationItem.findMany).toHaveBeenCalledTimes(2);
+      expect(page.items).toHaveLength(1);
+      expect(page.nextCursor).toBeNull();
+    });
+
+    it('cursor inválido es 400', async () => {
+      await expect(service.list(ME, { cursor: 'basura' })).rejects.toThrow();
     });
 
     it('sin más páginas, nextCursor es null', async () => {
@@ -216,6 +242,14 @@ describe('NotificationsService', () => {
         where: { id: 'n-1', recipientId: ME, readAt: null },
         data: { readAt: result.readAt },
       });
+    });
+  });
+
+  it('editar un comentario actualiza la vista previa de sus avisos', async () => {
+    await service.updatePreview('c-1', '  nuevo   texto ');
+    expect(prisma.notificationItem.updateMany).toHaveBeenCalledWith({
+      where: { commentId: 'c-1' },
+      data: { preview: 'nuevo texto' },
     });
   });
 

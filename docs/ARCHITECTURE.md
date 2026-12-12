@@ -112,6 +112,7 @@ Reglas específicas:
   marcar leídas) y su emisión en tiempo real (namespace de socket propio). Ningún otro módulo
   importa nada de `notifications`, y `notifications` no importa servicios de otros dominios:
   todo lo que necesita viaja en el payload del evento (denormalizado a propósito).
+- **Única excepción (v1, 2026-12-12):** para pintar avatar, miniatura y filtrar por privacidad al leer, `notifications/adapters/notification-hydrator.ts` consume `UsersService` y `PostsService` (y el DTO usa `UserPublicView`). Es la **única costura**: al extraer el módulo se reemplaza por llamadas HTTP. Ver `src/notifications/AGENTS.md`.
 - Tablas propias (prefijo `notification_`), sin FKs hacia tablas de otros dominios — guarda ids
   "en frío". *Por qué:* al extraerlo, sus tablas se van con él sin romper integridad.
 - **Plan de extracción documentado** en `src/notifications/AGENTS.md` cuando se implemente:

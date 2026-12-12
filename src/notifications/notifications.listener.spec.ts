@@ -10,6 +10,7 @@ describe('NotificationsListener', () => {
     removeFollowNotifications: jest.Mock;
     removeByComments: jest.Mock;
     removeByPost: jest.Mock;
+    updatePreview: jest.Mock;
   };
 
   beforeEach(() => {
@@ -19,6 +20,7 @@ describe('NotificationsListener', () => {
       removeFollowNotifications: jest.fn().mockResolvedValue(undefined),
       removeByComments: jest.fn().mockResolvedValue(undefined),
       removeByPost: jest.fn().mockResolvedValue(undefined),
+      updatePreview: jest.fn().mockResolvedValue(undefined),
     };
     listener = new NotificationsListener(service as unknown as NotificationsService);
   });
@@ -110,6 +112,19 @@ describe('NotificationsListener', () => {
       expect(service.create).toHaveBeenCalledTimes(1);
       expect(service.create).toHaveBeenCalledWith(
         expect.objectContaining({ recipientId: 'owner', type: NotificationType.REPLY }),
+      );
+    });
+
+    it('editar un comentario refresca su vista previa', async () => {
+      await listener.onCommentUpdated({ commentId: 'c', body: 'editado' });
+      expect(service.updatePreview).toHaveBeenCalledWith('c', 'editado');
+    });
+
+    it('responder a tu propio comentario en post ajeno solo avisa al dueño (COMMENT)', async () => {
+      await listener.onCommented({ ...base, authorId: 'bob', parentCommentAuthorId: 'bob' });
+      expect(service.create).toHaveBeenCalledTimes(2);
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'owner', type: NotificationType.COMMENT }),
       );
     });
 

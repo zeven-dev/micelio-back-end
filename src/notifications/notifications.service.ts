@@ -12,6 +12,8 @@ import { NOTIFICATION_CHANNELS, NotificationChannel } from './channels/notificat
 import { MarkAllReadDto, MarkReadDto, NotificationDto } from './dto/notification.dto';
 
 export const PREVIEW_MAX_LENGTH = 140;
+/** Lecturas máximas por página al rellenar los huecos que deja el filtro de privacidad. */
+const MAX_FILL_ATTEMPTS = 5;
 
 export interface CreateNotificationInput {
   recipientId: string;
@@ -116,7 +118,9 @@ export class NotificationsService {
           {
             recipientId: followedId,
             actorId: followerId,
-            type: { in: [NotificationType.FOLLOW, NotificationType.FOLLOW_BACK] },
+            type: {
+              in: [NotificationType.FOLLOW, NotificationType.FOLLOW_BACK, NotificationType.MUTUAL],
+            },
           },
           { recipientId: followerId, actorId: followedId, type: NotificationType.MUTUAL },
         ],
@@ -129,6 +133,14 @@ export class NotificationsService {
     await this.prisma.notificationItem.deleteMany({ where: { commentId: { in: commentIds } } });
   }
 
+  /** El autor editó el comentario: el aviso no debe seguir mostrando el texto anterior. */
+  async updatePreview(commentId: string, body: string): Promise<void> {
+    await this.prisma.notificationItem.updateMany({
+      where: { commentId },
+      data: { preview: toPreview(body) },
+    });
+  }
+
   async removeByPost(postId: string): Promise<void> {
     await this.prisma.notificationItem.deleteMany({ where: { postId } });
   }
@@ -136,38 +148,48 @@ export class NotificationsService {
   /**
    * Avisos del usuario, más recientes primero. La página se arma con filas crudas (el cursor
    * avanza por ellas) y luego se hidrata: los avisos de actores suspendidos o contenido que ya no
-   * puede ver se omiten, así que una página puede traer menos de `limit` ítems sin ser la última.
+   * puede ver se omiten y se lee más hasta llenar `limit` (máx. 5 lecturas); si aun así queda
+   * corta con `nextCursor`, el cliente sigue paginando.
    */
   async list(
     recipientId: string,
     query: CursorPaginationDto,
   ): Promise<CursorPage<NotificationDto>> {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-    const cursor = query.cursor ? decodeCursor(query.cursor, isNotificationCursor) : null;
-    const rows = await this.prisma.notificationItem.findMany({
-      where: {
-        recipientId,
-        ...(cursor
-          ? {
-              OR: [
-                { createdAt: { lt: new Date(cursor.c) } },
-                { createdAt: new Date(cursor.c), id: { lt: cursor.id } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-    });
+    let cursor = query.cursor ? decodeCursor(query.cursor, isNotificationCursor) : null;
+    const items: NotificationDto[] = [];
+    let nextCursor: string | null = null;
 
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const last = page[page.length - 1];
-    return {
-      items: await this.hydrator.hydrate(recipientId, page),
-      nextCursor:
-        hasMore && last ? encodeCursor({ c: last.createdAt.toISOString(), id: last.id }) : null,
-    };
+    // El hidratador puede descartar filas (actor suspendido, contenido no visible): se sigue
+    // leyendo hasta llenar la página o agotar los avisos, con tope para no recorrer todo.
+    for (let attempt = 0; attempt < MAX_FILL_ATTEMPTS; attempt++) {
+      const want = limit - items.length;
+      const rows = await this.prisma.notificationItem.findMany({
+        where: {
+          recipientId,
+          ...(cursor
+            ? {
+                OR: [
+                  { createdAt: { lt: new Date(cursor.c) } },
+                  { createdAt: new Date(cursor.c), id: { lt: cursor.id } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: want + 1,
+      });
+
+      const hasMore = rows.length > want;
+      const page = hasMore ? rows.slice(0, want) : rows;
+      items.push(...(await this.hydrator.hydrate(recipientId, page)));
+      const last = page[page.length - 1];
+      nextCursor =
+        hasMore && last ? encodeCursor({ c: last.createdAt.toISOString(), id: last.id }) : null;
+      if (!nextCursor || items.length >= limit) break;
+      cursor = { c: last.createdAt.toISOString(), id: last.id };
+    }
+    return { items, nextCursor };
   }
 
   /**
