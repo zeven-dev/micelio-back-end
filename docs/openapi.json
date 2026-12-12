@@ -82,6 +82,42 @@
         ]
       }
     },
+    "/users/me/username": {
+      "patch": {
+        "operationId": "UsersController_changeUsername",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUsernameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeView"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "users"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/users/me/account-type": {
       "patch": {
         "operationId": "UsersController_chooseAccountType",
@@ -3000,6 +3036,12 @@
             ],
             "nullable": true,
             "description": "Tipo pedido que espera aprobación del admin (`TEACHER`, `DIRECTIVE`, `INSTITUTION`). `null` si no hay solicitud pendiente."
+          },
+          "usernameChangeAvailableAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Desde cuándo se puede volver a cambiar el username (espera de 15 días tras cada cambio). `null` = ya se puede cambiar."
           }
         },
         "required": [
@@ -3019,7 +3061,8 @@
           "followsViewer",
           "email",
           "role",
-          "requestedAccountType"
+          "requestedAccountType",
+          "usernameChangeAvailableAt"
         ]
       },
       "FeedSettingsDto": {
@@ -3066,6 +3109,18 @@
             "$ref": "#/components/schemas/FeedSettingsDto"
           }
         }
+      },
+      "UpdateUsernameDto": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "example": "ada.lovelace"
+          }
+        },
+        "required": [
+          "username"
+        ]
       },
       "ChooseAccountTypeDto": {
         "type": "object",

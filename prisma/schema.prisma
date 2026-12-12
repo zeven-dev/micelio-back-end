@@ -92,6 +92,9 @@ model User {
   name            String?
   cedula          String    @unique
   username        String    @unique
+  /// Último cambio de username (nulo = nunca lo cambió). Se puede volver a cambiar 15 días
+  /// después (`USERNAME_CHANGE_COOLDOWN_DAYS`). El de registro no cuenta como cambio.
+  usernameChangedAt DateTime?
   role            Role      @default(USER)
   bio             String?
   avatarKey       String?
