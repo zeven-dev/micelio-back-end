@@ -206,12 +206,12 @@ visibilidad (privacidad). Una búsqueda que filtra mal es la fuga más fácil de
 devuelve contenido privado a quien no debería verlo, y el bug se ve como "salió un resultado de
 más". El bloque D revisa exactamente ese cruce; `ILIKE`/pg_trgm, el índice GIN, los endpoints y la
 UI de explore son Sonnet 5.
-- [ ] **Módulo `search`**: `GET /api/search?q=&type=users|posts|notes|market&category=` — usuarios
+- [x] **Módulo `search`** (back-end 2026-12-12: users/posts/notes con orden v1 por recencia; sin market ni afinidad): `GET /api/search?q=&type=users|posts|notes|market&category=` — usuarios
   por username/nombre, palabras clave en descripciones **y etiquetas** de posts, **título y texto
   de las notas** (`type=notes`, Fase 4.6), ítems de market con filtro por categoría. Aplica la regla de visibilidad de la Fase 3 y el **orden
   por afinidad** de `API-CONTRACTS.md` ("Orden de resultados de búsqueda"). Postgres
   `ILIKE`/pg_trgm + índice GIN de tags.
-- [ ] **Explore**: `GET /api/explore` con el contrato y orden exactos de `API-CONTRACTS.md`
+- [x] **Explore** (back-end 2026-12-12, orden v1 por recencia): `GET /api/explore` con el contrato y orden exactos de `API-CONTRACTS.md`
   (públicos, no seguidos, no propios; `rankAt` del stream D v2). *Por qué:* la cuadrícula de
   descubrimiento de la sección de búsqueda se alimenta de la afinidad de cada usuario.
 

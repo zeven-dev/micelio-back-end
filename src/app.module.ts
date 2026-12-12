@@ -11,6 +11,7 @@ import { envValidationSchema } from './config/env.validation';
 import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
 import { PostsModule } from './posts/posts.module';
+import { SearchModule } from './search/search.module';
 import { SocialModule } from './social/social.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { StorageModule } from './storage/storage.module';
@@ -33,6 +34,7 @@ import { UsersModule } from './users/users.module';
     FilesModule,
     PostsModule,
     SocialModule,
+    SearchModule,
     AdminModule,
   ],
   controllers: [AppController],

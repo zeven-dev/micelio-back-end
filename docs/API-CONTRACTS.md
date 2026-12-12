@@ -497,7 +497,7 @@ contraseña (a quien no la sabe no se le revela el estado). Tokens emitidos ante
 no traen `tv` y se leen como `0`: nadie queda deslogueado por el despliegue.
 
 ### Búsqueda — `GET /api/search?q=&type=&category=&cursor=&limit=`
-`type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs).
+`type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs). *Implementado en la Fase 9: `users`, `posts` y `notes`; `market` llega con la Fase 8. `q` obligatoria de 1 a 60 caracteres, sin distinguir mayúsculas ni acentos; `#etiqueta` busca solo la etiqueta. Hasta la Fase 5 el orden de `posts`/`notes` es recencia (`createdAt` desc, `id` desc) y el de `users` es relevancia textual (exacto > prefijo > contiene) y luego `followersCount`; el cursor de `users` es de posición y el de las demás es keyset.*
 Respuesta: paginado estándar de `UserPublic` | `Post` | `MarketItem` según `type`.
 `category` solo aplica con `type=market`. Solo devuelve contenido que pasa la regla de
 visibilidad del viewer.
@@ -619,3 +619,4 @@ Con `q` presente, después de filtrar por visibilidad:
 | 2026-09-02 | Fase 3: detalles de respuesta de los follows (idempotencia, 400 al auto-seguirse, 404 del favorito) y nota de implementación del feed v1 | Cerrar huecos que los clientes tendrían que adivinar |
 | 2026-12-04 | Etapa 1 del admin: `accountType`/`isVerified` en `UserPublic`; `role` sin `TEACHER` y `requestedAccountType` en `Me`; `PATCH /api/users/me/account-type`; bloque `/api/admin` (usuarios, rol, suspensión, verificado, solicitudes de tipo, auditoría); `code`/`details` en el envelope de error; `tv` en los JWT. `PATCH /admin/users/:id/role` ahora devuelve `AdminUserDetail` en vez de `{ id, username, role }` | Decisiones del dueño sobre roles, tipos, suspensión y verificado (análisis del módulo admin) |
 | 2026-12-04 | Cuenta: `register` deja de devolver tokens; `login` responde `403 EMAIL_NOT_VERIFIED`; nuevos `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`; `code`/`details` opcionales en el envelope de error | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar/cambiar contraseña |
+| 2026-12-12 | Fase 9: `GET /api/search` (`users`/`posts`/`notes`) y `GET /api/explore` implementados con orden v1 (recencia) en vez de afinidad; `User.searchText` interno | La afinidad (Fase 5) aún no existe; los clientes ya pueden construir Buscar |

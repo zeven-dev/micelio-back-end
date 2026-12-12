@@ -101,6 +101,7 @@ describe('PostsService', () => {
     getPublicViewsByIds: jest.Mock;
     filterPublicIds: jest.Mock;
     findPublicUserIds: jest.Mock;
+    findVisibleAuthorIds: jest.Mock;
   };
   let social: {
     getFollowedIds: jest.Mock;
@@ -138,6 +139,7 @@ describe('PostsService', () => {
       getPublicViewsByIds: jest.fn().mockResolvedValue(new Map([[AUTHOR_ID, authorView]])),
       filterPublicIds: jest.fn().mockResolvedValue([]),
       findPublicUserIds: jest.fn().mockResolvedValue([]),
+      findVisibleAuthorIds: jest.fn().mockResolvedValue([]),
     };
     social = {
       getFollowedIds: jest.fn().mockResolvedValue([]),
@@ -818,6 +820,83 @@ describe('PostsService', () => {
       await expect(
         service.getHomeFeed(VIEWER_ID, { cursor: 'no-es-un-cursor' }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('explore y búsqueda (Fase 9)', () => {
+    it('explore excluye al viewer y a sus seguidos, y solo trae MEDIA con medios', async () => {
+      social.getFollowedIds.mockResolvedValue(['seguido']);
+      users.findPublicUserIds.mockResolvedValue(['ajeno']);
+
+      await service.explore(VIEWER_ID, {});
+
+      expect(users.findPublicUserIds).toHaveBeenCalledWith([VIEWER_ID, 'seguido']);
+      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
+      expect(where).toMatchObject({
+        authorId: { in: ['ajeno'] },
+        kind: 'MEDIA',
+        media: { some: {} },
+      });
+    });
+
+    it('explore pagina por keyset y devuelve nextCursor solo si hay más', async () => {
+      users.findPublicUserIds.mockResolvedValue(['ajeno']);
+      const rows = [1, 2, 3].map((n) =>
+        postRow({ id: `p${n}`, authorId: AUTHOR_ID, createdAt: new Date(2026, 8, 10 - n) }),
+      );
+      prisma.post.findMany.mockResolvedValue(rows);
+
+      const first = await service.explore(VIEWER_ID, { limit: 2 });
+      expect(first.items.map((item) => item.id)).toEqual(['p1', 'p2']);
+      expect(first.nextCursor).not.toBeNull();
+
+      await service.explore(VIEWER_ID, { limit: 2, cursor: first.nextCursor! });
+      const and = prisma.post.findMany.mock.calls[1][0].where.AND[1];
+      expect(and.OR[0].createdAt.lt).toEqual(rows[1].createdAt);
+
+      prisma.post.findMany.mockResolvedValue([rows[0]]);
+      expect((await service.explore(VIEWER_ID, { limit: 2 })).nextCursor).toBeNull();
+    });
+
+    it('search restringe a los autores visibles y no consulta si no hay ninguno', async () => {
+      users.findVisibleAuthorIds.mockResolvedValue([]);
+      await expect(service.search(VIEWER_ID, 'posts', 'arte', {})).resolves.toEqual({
+        items: [],
+        nextCursor: null,
+      });
+      expect(prisma.post.findMany).not.toHaveBeenCalled();
+
+      users.findVisibleAuthorIds.mockResolvedValue(['pub', VIEWER_ID]);
+      await service.search(VIEWER_ID, 'posts', 'Arte', {});
+      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
+      expect(where.authorId).toEqual({ in: ['pub', VIEWER_ID] });
+      expect(where.kind).toBe('MEDIA');
+      expect(where.OR).toEqual([
+        { description: { contains: 'Arte', mode: 'insensitive' } },
+        { tags: { has: 'arte' } },
+      ]);
+    });
+
+    it('search de notas mira título, texto de bloques y etiquetas', async () => {
+      users.findVisibleAuthorIds.mockResolvedValue(['pub']);
+      await service.search(VIEWER_ID, 'notes', 'proceso creativo', {});
+      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
+      expect(where.kind).toBe('NOTE');
+      expect(where.OR).toEqual([
+        { title: { contains: 'proceso creativo', mode: 'insensitive' } },
+        { blocks: { some: { text: { contains: 'proceso creativo', mode: 'insensitive' } } } },
+      ]);
+    });
+
+    it('#etiqueta busca solo por etiqueta; "#" suelto no devuelve nada', async () => {
+      users.findVisibleAuthorIds.mockResolvedValue(['pub']);
+      await service.search(VIEWER_ID, 'posts', '#Acuarela', {});
+      expect(prisma.post.findMany.mock.calls[0][0].where.AND[0].tags).toEqual({ has: 'acuarela' });
+
+      prisma.post.findMany.mockClear();
+      const empty = await service.search(VIEWER_ID, 'posts', '#', {});
+      expect(empty.items).toEqual([]);
+      expect(prisma.post.findMany).not.toHaveBeenCalled();
     });
   });
 });

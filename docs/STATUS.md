@@ -18,6 +18,24 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Fase 9: búsqueda y explore (cierre de fase, back-end)
+- **Listo:** módulo `src/search/` con `GET /api/search?q&type=users|posts|notes` y
+  `GET /api/explore`. Cuentas: `UsersService.searchUserIds` (SQL con `User.searchText` + índice
+  trigram; migración `20261212120000_add_user_search`, **requiere `pg_trgm`**). Publicaciones y
+  notas: `PostsService.search`/`explore`, siempre restringidas a `UsersService.findVisibleAuthorIds`
+  (públicos activos + follow mutuo + el propio viewer). Suspendidos, baneados y sin correo
+  confirmado no aparecen (tampoco en el descubrimiento del home). Pruebas en `search.service.spec.ts`,
+  `users.service.spec.ts`, `posts.service.spec.ts`, `search-text.util.spec.ts`.
+- **Falta:** orden por afinidad y por `rankAt` v2 (Fase 5: hoy es recencia, `createdAt` desc);
+  `type=market` (Fase 8); popularidad en Explore; trigram en descripciones/notas (hoy `ILIKE`
+  sin índice, con el filtro de autores); `findPublicUserIds` carga todos los ids públicos
+  (límite conocido del home, ahora también de Explore/búsqueda). No existe "contenido oculto" ni
+  privacidad por nota todavía: cuando lleguen (admin etapa 2, notas con audiencia) hay que
+  sumarlos a `listRecent`/`findVisibleAuthorIds`.
+- **Necesito:** correr `prisma migrate deploy`; el usuario de BD debe poder `CREATE EXTENSION
+  pg_trgm` (en RDS es posible con rds_superuser; si no, crear la extensión a mano antes).
+- **Sigue:** clientes (web y app) consumen el contrato; después Notificaciones y Chat.
+
 ### 2026-12-12 — Cambiar username cada 15 días (tarea)
 - **Listo:** `PATCH /api/users/me/username` (`UsersService.changeUsername`), columna
   `User.usernameChangedAt` (migración `20261212060000_add_username_changed_at`), `Me` expone

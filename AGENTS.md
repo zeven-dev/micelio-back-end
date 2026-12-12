@@ -89,6 +89,7 @@ sincronizadas.
 | `src/folders` | CRUD de carpetas (proyectos) por usuario | [`src/folders/AGENTS.md`](src/folders/AGENTS.md) |
 | `src/files` | Subida/listado/borrado de archivos dentro de carpetas | [`src/files/AGENTS.md`](src/files/AGENTS.md) |
 | `src/posts` | Publicaciones, etiquetas, feed propio y home feed | [`src/posts/AGENTS.md`](src/posts/AGENTS.md) |
+| `src/search` | Búsqueda de cuentas/publicaciones/notas y Explore (Fase 9) | [`src/search/AGENTS.md`](src/search/AGENTS.md) |
 | `src/social` | Follows, favoritos y la regla de visibilidad | [`src/social/AGENTS.md`](src/social/AGENTS.md) |
 | `src/mail` | Correo transaccional (Brevo; consola en desarrollo) detrás de `MailService` | [`src/mail/AGENTS.md`](src/mail/AGENTS.md) |
 | `src/storage` | Abstracción de almacenamiento (interfaz + S3) | [`src/storage/AGENTS.md`](src/storage/AGENTS.md) |

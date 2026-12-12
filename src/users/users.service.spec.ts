@@ -22,10 +22,12 @@ describe('UsersService', () => {
       create: jest.Mock;
       update: jest.Mock;
     };
+    $queryRaw: jest.Mock;
   };
   let storage: jest.Mocked<StorageService>;
   let configService: ConfigService;
   let social: {
+    getMutualIds: jest.Mock;
     getGraphInfoFor: jest.Mock;
     canViewWithGraph: jest.Mock;
     canView: jest.Mock;
@@ -68,6 +70,7 @@ describe('UsersService', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
     storage = {
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example/avatar.png'),
@@ -89,6 +92,7 @@ describe('UsersService', () => {
       ),
     } as unknown as ConfigService;
     social = {
+      getMutualIds: jest.fn().mockResolvedValue([]),
       getGraphInfoFor: jest.fn(async (ids: string[]) => new Map(ids.map((id) => [id, emptyGraph]))),
       // La regla real vive en `social`; aquí se replica su semántica para no acoplar las
       // pruebas de `users` a su implementación.
@@ -258,7 +262,11 @@ describe('UsersService', () => {
 
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-1' },
-        data: { username: 'ada.nueva', usernameChangedAt: expect.any(Date) },
+        data: {
+          username: 'ada.nueva',
+          usernameChangedAt: expect.any(Date),
+          searchText: 'ada.nueva ada lovelace',
+        },
       });
       expect(me.username).toBe('ada.nueva');
       expect(me.usernameChangeAvailableAt).not.toBeNull();
@@ -565,6 +573,46 @@ describe('UsersService', () => {
 
       expect(result.bio).toBeUndefined();
       expect(result.postsCount).toBe(3);
+    });
+  });
+
+  describe('búsqueda (Fase 9)', () => {
+    it('searchUserIds normaliza q, ignora texto vacío y devuelve los ids en orden', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ id: 'b' }, { id: 'a' }]);
+
+      await expect(usersService.searchUserIds('   ', 10, 0)).resolves.toEqual([]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+
+      await expect(usersService.searchUserIds(' ÁDA_% ', 10, 20)).resolves.toEqual(['b', 'a']);
+      const values = prisma.$queryRaw.mock.calls[0].slice(1) as unknown[];
+      // q normalizada (sin acento ni mayúsculas) y con los comodines escapados.
+      expect(values).toContain('%ada\\_\\%%');
+      expect(values).toContain('ada_%');
+      expect(values.slice(-2)).toEqual([10, 20]);
+    });
+
+    it('findVisibleAuthorIds une públicos activos, mutuos activos y al propio viewer', async () => {
+      // 1.ª consulta: públicos; 2.ª: los mutuos que siguen en pie (el baneado se cae).
+      prisma.user.findMany
+        .mockResolvedValueOnce([{ id: 'pub' }])
+        .mockResolvedValueOnce([{ id: 'mutuo-activo' }]);
+      social.getMutualIds.mockResolvedValue(['mutuo-activo', 'mutuo-baneado']);
+
+      const ids = await usersService.findVisibleAuthorIds('viewer');
+
+      expect(new Set(ids)).toEqual(new Set(['viewer', 'pub', 'mutuo-activo']));
+      const publicWhere = prisma.user.findMany.mock.calls[0][0].where;
+      expect(publicWhere.isPublic).toBe(true);
+      expect(publicWhere.emailVerifiedAt).toEqual({ not: null });
+      expect(JSON.stringify(publicWhere.OR)).not.toContain('BANNED');
+    });
+
+    it('mantiene searchText al cambiar el nombre y el username', async () => {
+      prisma.user.findUnique.mockResolvedValue({ ...baseUser });
+      prisma.user.update.mockResolvedValue({ ...baseUser });
+
+      await usersService.updateMe('user-1', { name: 'Ádá Ñ' });
+      expect(prisma.user.update.mock.calls[0][0].data.searchText).toBe('ada ada n');
     });
   });
 });

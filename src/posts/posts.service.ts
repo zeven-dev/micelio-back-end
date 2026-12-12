@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Post, PostBlock, PostBlockType, PostKind, PostMedia } from '@prisma/client';
+import { Post, PostBlock, PostBlockType, PostKind, PostMedia, Prisma } from '@prisma/client';
 import {
   CursorPage,
   CursorPaginationDto,
@@ -40,7 +40,7 @@ import {
 } from './post-interactions.service';
 import { UserPublicView, UsersService } from '../users/users.service';
 import { assertBlocksAreValid, deriveExcerpt, noteTextForTags } from './utils/note-blocks.util';
-import { buildTags } from './utils/tags.util';
+import { buildTags, normalizeTag } from './utils/tags.util';
 
 type PostWithRelations = Post & { media: PostMedia[]; blocks: PostBlock[] };
 
@@ -558,6 +558,105 @@ export class PostsService {
       post,
       rankAt: new Date(post.createdAt.getTime() + boostMs),
     }));
+  }
+
+  /**
+   * Explore (`GET /api/explore`, Fase 9): publicaciones `MEDIA` de perfiles públicos activos que
+   * el viewer no sigue (y que no son suyas), más recientes primero (`createdAt` desc, `id` desc).
+   * v1 sin afinidad: el `rankAt` con afinidad llega con la Fase 5 (`docs/API-CONTRACTS.md`).
+   * *Límite conocido:* igual que el stream de descubrimiento del home, parte de la lista de ids
+   * de autores públicos (ver `UsersService.findPublicUserIds`).
+   */
+  async explore(
+    viewerId: string,
+    query: CursorPaginationDto,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const followedIds = await this.socialService.getFollowedIds(viewerId);
+    const authorIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
+    return this.listRecent(
+      viewerId,
+      { authorId: { in: authorIds }, kind: PostKind.MEDIA, media: { some: {} } },
+      query,
+    );
+  }
+
+  /**
+   * Búsqueda de publicaciones (`type=posts`, solo `MEDIA`: descripción y etiquetas) o notas
+   * (`type=notes`: título, texto de los bloques y etiquetas). `#etiqueta` busca solo por esa
+   * etiqueta. **Solo** entre autores que el viewer puede ver (`findVisibleAuthorIds`): públicos,
+   * follow mutuo y él mismo. Orden v1: más recientes primero.
+   */
+  async search(
+    viewerId: string,
+    type: 'posts' | 'notes',
+    q: string,
+    query: CursorPaginationDto,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const term = q.trim();
+    const isTag = term.startsWith('#');
+    const tag = isTag ? normalizeTag(term) : null;
+    if (term.length === 0 || (isTag && !tag)) {
+      return { items: [], nextCursor: null };
+    }
+    const authorIds = await this.usersService.findVisibleAuthorIds(viewerId);
+    if (authorIds.length === 0) return { items: [], nextCursor: null };
+
+    const kind = type === 'notes' ? PostKind.NOTE : PostKind.MEDIA;
+    const contains = { contains: term, mode: 'insensitive' as const };
+    const tagMatch = /\s/.test(term) ? null : normalizeTag(term);
+    let match: Prisma.PostWhereInput;
+    if (isTag) {
+      match = { tags: { has: tag! } };
+    } else if (kind === PostKind.NOTE) {
+      match = {
+        OR: [
+          { title: contains },
+          { blocks: { some: { text: contains } } },
+          ...(tagMatch ? [{ tags: { has: tagMatch } }] : []),
+        ],
+      };
+    } else {
+      match = {
+        OR: [{ description: contains }, ...(tagMatch ? [{ tags: { has: tagMatch } }] : [])],
+      };
+    }
+    return this.listRecent(viewerId, { authorId: { in: authorIds }, kind, ...match }, query);
+  }
+
+  /** Página keyset por `createdAt` desc, `id` desc sobre un `where` ya restringido por autor. */
+  private async listRecent(
+    viewerId: string,
+    where: Prisma.PostWhereInput,
+    query: CursorPaginationDto,
+  ): Promise<CursorPage<PostResponseDto>> {
+    const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+    const cursor = query.cursor ? decodeCursor(query.cursor, isSavedCursor) : null;
+    const posts = await this.prisma.post.findMany({
+      where: {
+        AND: [
+          where,
+          cursor
+            ? {
+                OR: [
+                  { createdAt: { lt: new Date(cursor.c) } },
+                  { createdAt: new Date(cursor.c), id: { lt: cursor.id } },
+                ],
+              }
+            : {},
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      include: POST_INCLUDE,
+    });
+    const hasMore = posts.length > limit;
+    const page = hasMore ? posts.slice(0, limit) : posts;
+    const last = page[page.length - 1];
+    return {
+      items: await this.toResponseList(page, viewerId),
+      nextCursor:
+        hasMore && last ? encodeCursor({ c: last.createdAt.toISOString(), id: last.id }) : null,
+    };
   }
 
   /** Guardados del usuario, más recientes primero, con el `Post` completo embebido. */

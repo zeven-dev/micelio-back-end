@@ -11,7 +11,15 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { AccountType, FeedLayout, PostKind, Prisma, Role, User } from '@prisma/client';
+import {
+  AccountStatus,
+  AccountType,
+  FeedLayout,
+  PostKind,
+  Prisma,
+  Role,
+  User,
+} from '@prisma/client';
 import { BYTES_PER_MB } from '../files/utils/file-type.util';
 import { PostsService } from '../posts/posts.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,6 +31,7 @@ import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UserAccountsService } from './user-accounts.service';
+import { buildUserSearchText, escapeLike, normalizeSearch } from './utils/search-text.util';
 
 /** Decisión de Juan (2026-12): el username se puede cambiar una vez cada 15 días. */
 export const USERNAME_CHANGE_COOLDOWN_DAYS = 15;
@@ -179,6 +188,21 @@ export class MeView extends UserPublicView {
   usernameChangeAvailableAt: string | null;
 }
 
+/**
+ * Cuenta en pie: `ACTIVE`, o `SUSPENDED` con la suspensión ya vencida (mismo criterio que
+ * `effectiveStatus`). `BANNED` nunca. Con correo confirmado: sin él la cuenta no puede iniciar
+ * sesión, así que no tiene presencia pública.
+ */
+function activeAccountWhere(now: Date = new Date()): Prisma.UserWhereInput {
+  return {
+    emailVerifiedAt: { not: null },
+    OR: [
+      { status: AccountStatus.ACTIVE },
+      { status: AccountStatus.SUSPENDED, suspendedUntil: { lte: now } },
+    ],
+  };
+}
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -214,7 +238,9 @@ export class UsersService {
   }
 
   create(data: CreateUserData) {
-    return this.prisma.user.create({ data });
+    return this.prisma.user.create({
+      data: { ...data, searchText: buildUserSearchText(data.username, data.name) },
+    });
   }
 
   /** El dueño probó que el correo es suyo (código de verificación o de restablecimiento). */
@@ -233,11 +259,14 @@ export class UsersService {
   }
 
   async updateMe(userId: string, dto: UpdateMeDto): Promise<MeView> {
-    await this.requireById(userId);
+    const current = await this.requireById(userId);
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
         name: dto.name,
+        ...(dto.name !== undefined
+          ? { searchText: buildUserSearchText(current.username, dto.name) }
+          : {}),
         bio: dto.bio,
         isPublic: dto.isPublic,
         // `feedSettings` es parcial dentro de parcial: las claves ausentes quedan como estaban
@@ -285,7 +314,11 @@ export class UsersService {
     try {
       const updated = await this.prisma.user.update({
         where: { id: userId },
-        data: { username, usernameChangedAt: new Date() },
+        data: {
+          username,
+          usernameChangedAt: new Date(),
+          searchText: buildUserSearchText(username, user.name),
+        },
       });
       const publicView = await this.buildView(updated, userId);
       return this.toMe(updated, publicView);
@@ -474,10 +507,74 @@ export class UsersService {
    */
   async findPublicUserIds(excludeIds: string[]): Promise<string[]> {
     const users = await this.prisma.user.findMany({
-      where: { isPublic: true, ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}) },
+      where: {
+        isPublic: true,
+        ...activeAccountWhere(),
+        ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
+      },
       select: { id: true },
     });
     return users.map((user) => user.id);
+  }
+
+  /**
+   * Autores cuyo contenido puede ver `viewerId` y que además están en pie (ni suspendidos ni
+   * baneados): perfiles públicos, follows mutuos y el propio viewer. Es **la** lista que filtra
+   * la búsqueda de publicaciones y notas — nada fuera de ella puede aparecer en un resultado.
+   */
+  async findVisibleAuthorIds(viewerId: string): Promise<string[]> {
+    const [publicIds, mutualIds] = await Promise.all([
+      this.findPublicUserIds([]),
+      this.socialService.getMutualIds(viewerId),
+    ]);
+    const activeMutual =
+      mutualIds.length === 0
+        ? []
+        : (
+            await this.prisma.user.findMany({
+              where: { id: { in: mutualIds }, ...activeAccountWhere() },
+              select: { id: true },
+            })
+          ).map((user) => user.id);
+    return [...new Set([viewerId, ...publicIds, ...activeMutual])];
+  }
+
+  /**
+   * Búsqueda de cuentas (`GET /api/search?type=users`). Devuelve **ids ya ordenados**; quien
+   * llama arma el `UserPublic`. Solo cuentas activas con correo confirmado (las demás no pueden
+   * iniciar sesión ni tienen presencia pública). Los perfiles privados aparecen: su vista
+   * limitada (username, nombre, avatar) ya es pública. Orden: username exacto, prefijo de
+   * username, prefijo de nombre/palabra, y el resto; luego más seguidores y por último username.
+   * `q` se normaliza igual que `User.searchText` y se escapa para `LIKE`.
+   */
+  async searchUserIds(q: string, limit: number, offset: number): Promise<string[]> {
+    const term = normalizeSearch(q);
+    if (term.length === 0) return [];
+    const like = escapeLike(term);
+    const now = new Date();
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT u."id"
+      FROM "users" u
+      WHERE u."emailVerifiedAt" IS NOT NULL
+        AND (
+          u."status" = ${AccountStatus.ACTIVE}::"AccountStatus"
+          OR (u."status" = ${AccountStatus.SUSPENDED}::"AccountStatus"
+              AND u."suspendedUntil" IS NOT NULL AND u."suspendedUntil" <= ${now})
+        )
+        AND u."searchText" LIKE ${`%${like}%`}
+      ORDER BY
+        CASE
+          WHEN lower(u."username") = ${term} THEN 0
+          WHEN lower(u."username") LIKE ${`${like}%`} THEN 1
+          WHEN u."searchText" LIKE ${`${like}%`}
+            OR u."searchText" LIKE ${`% ${like}%`} THEN 2
+          ELSE 3
+        END,
+        (SELECT COUNT(*) FROM "follows" f WHERE f."followedId" = u."id") DESC,
+        u."username" ASC
+      LIMIT ${limit} OFFSET ${offset}
+    `;
+    return rows.map((row) => row.id);
   }
 
   /**

@@ -127,6 +127,11 @@ model User {
   tokenVersion           Int           @default(0)
   lastSeenAt             DateTime?
 
+  /// Texto de búsqueda (Fase 9): `username` + `name` en minúsculas y sin acentos, mantenido por
+  /// `UsersService` (`buildUserSearchText`). Lo consulta `GET /api/search?type=users` con
+  /// `LIKE` sobre un índice trigram (`pg_trgm`).
+  searchText             String        @default("")
+
   folders    Folder[]
   files      FileAsset[] @relation("FileOwner")
   posts      Post[]
@@ -142,6 +147,7 @@ model User {
 
   @@index([status])
   @@index([requestedAccountType])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_searchText_trgm_idx")
   @@map("users")
 }
 

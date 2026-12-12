@@ -24,6 +24,7 @@ Cuenta de la aplicación e identidad social (Fase 0: registro con cédula/userna
 | cedula | string único | formato colombiano; solo se valida formato básico (6–10 dígitos), sin contraste externo. **Nunca se devuelve** en ninguna respuesta |
 | username | string único | nametag público; formato elegido (simple, sin espec previa): `^[a-z0-9_.]{3,30}$`. Cambiable vía `PATCH /api/users/me/username` una vez cada 15 días |
 | usernameChangedAt | DateTime? | 2026-12-12 — último cambio de username (nulo = nunca); base de la espera de 15 días |
+| searchText | string @default("") | Fase 9 — `username` + `name` en minúsculas y sin acentos (`buildUserSearchText`); lo mantiene `UsersService` al crear, cambiar nombre y cambiar username. Índice GIN trigram `users_searchText_trgm_idx` (extensión `pg_trgm`) |
 | role | enum `Role` @default(`USER`) | `USER \| ADMIN \| SUPPORT` (rol de **plataforma**: solo permisos); solo un ADMIN lo cambia (`PATCH /api/admin/users/:id/role`). `TEACHER` salió del enum el 2026-12-04 (ver "Etapa 1 del admin") |
 | bio | string? | editable vía `PATCH /api/users/me` |
 | avatarKey | string? | key en S3; se sube vía `PATCH /api/users/me/avatar` (multipart) |
@@ -466,6 +467,7 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 | 2026-08-31 | `tags` en Post; nueva Fase 5 con `UserAffinity` y `UserTagAffinity` (módulo `ranking`); fases posteriores renumeradas (+1) | Decisión del dueño: ranking personalizado por interacciones |
 | 2026-08-31 | Fase 0 implementada: `User` gana `cedula`, `username`, `role`, `bio`, `avatarKey`, `isPublic`; nuevo enum `Role`; migración `20260831000000_extend_user_identity_roles` | Cierre de la Fase 0 del `ROADMAP.md` |
 | 2026-09-01 | Fase 1 implementada: `Folder` gana `parentId` (sub-carpetas, unicidad por hermanos + índice parcial para la raíz); `FileType` gana `AUDIO`; migración `20260901000000_add_subfolders_and_audio` | Cierre de la Fase 1 del `ROADMAP.md` |
+| 2026-12-12 | `User.searchText` + índice trigram (migración `20261212120000_add_user_search`) | Fase 9: búsqueda de cuentas sin acentos ni mayúsculas, por prefijo y por contenido |
 | 2026-12-12 | `User.usernameChangedAt` (migración `20261212060000_add_username_changed_at`) | Decisión de Juan: username cambiable cada 15 días |
 | 2026-09-01 | Fase 2 implementada: `Post` (tags con índice GIN, `position`), `PostMedia` (`Restrict` sobre `FileAsset`, `width`/`height` declarados por el cliente) y ajustes de feed en `User` (`feedLayout`/`feedColumns`/`feedGap`); migración `20260901120000_add_posts_and_feed_settings` | Cierre de la Fase 2 del `ROADMAP.md` |
 | 2026-09-02 | `FileAsset` gana `width`/`height` (opcionales, declaradas por el cliente al confirmar); las publicaciones las heredan y `PostMedia.width/height` queda como override; migración `20260902000000_add_file_asset_dimensions` | Decisión del dueño: medir al subir a la biblioteca para que web y app pinten igual el mismo archivo |

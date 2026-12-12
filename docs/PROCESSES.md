@@ -428,6 +428,26 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   `ARCHITECTURE.md` (desviación 4). `PostBlock.fileAssetId` y `Post.coverFileAssetId` usan
   `onDelete: Restrict`, igual que `PostMedia`.
 
+### Búsqueda y Explore (Fase 9)
+- **Dónde:** `src/search/` (controller + `SearchService`, solo orquesta), `UsersService.searchUserIds`
+  / `findVisibleAuthorIds`, `PostsService.search` / `explore` / `listRecent`.
+- **`GET /api/search?q&type=users|posts|notes&cursor&limit`:** `q` 1–60 caracteres. `users`:
+  SQL crudo sobre `users."searchText"` (normalizado: minúsculas, sin acentos), orden username
+  exacto > prefijo de username > prefijo de nombre/palabra > contiene, luego más seguidores y
+  username; cursor = offset. `posts` (descripción y etiquetas, `MEDIA`) y `notes` (título, texto
+  de bloques y etiquetas, `NOTE`): `#etiqueta` busca solo la etiqueta; orden `createdAt` desc, `id`
+  desc, cursor keyset.
+- **`GET /api/explore`:** `MEDIA` con medios de perfiles públicos activos, sin el viewer ni sus
+  seguidos; mismo orden y cursor que posts.
+- **Privacidad (por qué importa):** toda consulta de contenido pasa por `findVisibleAuthorIds`
+  (públicos activos, follow mutuo activo, el propio viewer) o `findPublicUserIds` (Explore).
+  Cuentas suspendidas vigentes, baneadas o sin correo confirmado quedan fuera. Los perfiles
+  privados salen en la búsqueda de **cuentas** con su vista limitada (nombre, username, avatar),
+  como en Instagram; su contenido no.
+- **Mantenimiento de `searchText`:** `UsersService.create`, `updateMe` (name) y `changeUsername`.
+  Cualquier ruta nueva que cambie esos campos debe actualizarlo (si no, la cuenta no se encuentra).
+- **Límite:** tope de 180 peticiones/min por cliente en estos dos endpoints (el global es 100).
+
 ### Manejo transversal de peticiones
 - **Módulos:** `src/common`, `src/main.ts`
 - **Qué:** `TransformInterceptor` envuelve las respuestas, `HttpExceptionFilter` normaliza los
