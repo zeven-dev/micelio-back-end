@@ -146,6 +146,13 @@ export class NotificationsService {
     });
   }
 
+  /** Borra los avisos que recibió y los que causó una cuenta borrada (sin FK a propósito). */
+  async removeByUser(userId: string): Promise<void> {
+    await this.prisma.notificationItem.deleteMany({
+      where: { OR: [{ recipientId: userId }, { actorId: userId }] },
+    });
+  }
+
   async removeByPost(postId: string): Promise<void> {
     await this.prisma.notificationItem.deleteMany({ where: { postId } });
   }

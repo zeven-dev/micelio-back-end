@@ -29,6 +29,12 @@ export default () => ({
     fromEmail: process.env.MAIL_FROM || 'no-reply@localhost',
     fromName: process.env.MAIL_FROM_NAME ?? 'Micelio',
   },
+  // Papelera y cierre de cuenta: cuántos días se conserva lo borrado y cuánto dura la gracia de una
+  // cuenta cerrada antes del borrado definitivo (ver `docs/PROCESSES.md`).
+  retention: {
+    trashDays: parseInt(process.env.TRASH_RETENTION_DAYS ?? '30', 10),
+    accountDeletionGraceDays: parseInt(process.env.ACCOUNT_DELETION_GRACE_DAYS ?? '30', 10),
+  },
   s3: {
     region: process.env.AWS_REGION,
     bucket: process.env.AWS_S3_BUCKET,

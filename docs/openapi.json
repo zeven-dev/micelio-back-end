@@ -2167,6 +2167,37 @@
         ]
       }
     },
+    "/auth/close-account": {
+      "post": {
+        "operationId": "AuthController_closeAccount",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseAccountDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseAccountResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "operationId": "AuthController_login",
@@ -3226,7 +3257,8 @@
               "enum": [
                 "ACTIVE",
                 "SUSPENDED",
-                "BANNED"
+                "BANNED",
+                "CLOSED"
               ],
               "type": "string"
             }
@@ -4678,6 +4710,144 @@
           }
         ]
       }
+    },
+    "/me/trash": {
+      "get": {
+        "operationId": "TrashController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashListDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "trash"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/me/trash/posts/{id}/restore": {
+      "post": {
+        "operationId": "TrashController_restorePost",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Publicación o nota restaurada."
+          }
+        },
+        "tags": [
+          "trash"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/me/trash/folders/{id}/restore": {
+      "post": {
+        "operationId": "TrashController_restoreFolder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Carpeta restaurada con su contenido."
+          }
+        },
+        "tags": [
+          "trash"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/me/trash/posts/{id}": {
+      "delete": {
+        "operationId": "TrashController_purgePost",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Publicación o nota borrada para siempre."
+          }
+        },
+        "tags": [
+          "trash"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/me/trash/folders/{id}": {
+      "delete": {
+        "operationId": "TrashController_purgeFolder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Carpeta borrada para siempre."
+          }
+        },
+        "tags": [
+          "trash"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -5163,6 +5333,9 @@
           "id": {
             "type": "string"
           },
+          "fileAssetId": {
+            "type": "string"
+          },
           "order": {
             "type": "number"
           },
@@ -5193,6 +5366,7 @@
         },
         "required": [
           "id",
+          "fileAssetId",
           "order",
           "type",
           "url",
@@ -5204,6 +5378,9 @@
       "PostImageResponseDto": {
         "type": "object",
         "properties": {
+          "fileAssetId": {
+            "type": "string"
+          },
           "url": {
             "type": "string"
           },
@@ -5221,6 +5398,7 @@
           }
         },
         "required": [
+          "fileAssetId",
           "url",
           "expiresAt",
           "width",
@@ -5339,6 +5517,20 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PostBlockResponseDto"
+            }
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "FOLLOWERS",
+              "GROUP"
+            ]
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserPublicView"
             }
           }
         },
@@ -5489,6 +5681,22 @@
             "items": {
               "$ref": "#/components/schemas/NoteBlockInputDto"
             }
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "FOLLOWERS",
+              "GROUP"
+            ],
+            "description": "Quién puede ver la nota: `PUBLIC` (default), `FOLLOWERS` (follow mutuo con el autor) o `GROUP` (solo `audienceUserIds`)."
+          },
+          "audienceUserIds": {
+            "description": "Personas de la audiencia. Obligatorio (≥1) con `GROUP`, prohibido con otra visibilidad. Deben ser follows mutuos del autor. Máx. 50.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -5521,6 +5729,22 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NoteBlockInputDto"
+            }
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "FOLLOWERS",
+              "GROUP"
+            ],
+            "description": "Quién puede ver la nota: `PUBLIC` (default), `FOLLOWERS` (follow mutuo con el autor) o `GROUP` (solo `audienceUserIds`)."
+          },
+          "audienceUserIds": {
+            "description": "Personas de la audiencia. Con `GROUP` (≥1; si ya era `GROUP` y no se manda, se conserva) reemplaza la lista; prohibido con otra visibilidad. Deben ser follows mutuos del autor. Máx. 50.",
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -6072,6 +6296,10 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserResponseDto"
+          },
+          "reactivated": {
+            "type": "boolean",
+            "description": "Solo en `login`: `true` si la cuenta estaba cerrada y este inicio de sesión la reactivó (dentro del periodo de gracia)."
           }
         },
         "required": [
@@ -6144,6 +6372,31 @@
         "required": [
           "currentPassword",
           "newPassword"
+        ]
+      },
+      "CloseAccountDto": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Contraseña actual: confirma que la persona es la dueña."
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "CloseAccountResponseDto": {
+        "type": "object",
+        "properties": {
+          "scheduledDeletionAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Cuándo se borran para siempre la cuenta y sus archivos si no se reactiva."
+          }
+        },
+        "required": [
+          "scheduledDeletionAt"
         ]
       },
       "LoginDto": {
@@ -6731,7 +6984,8 @@
             "enum": [
               "ACTIVE",
               "SUSPENDED",
-              "BANNED"
+              "BANNED",
+              "CLOSED"
             ],
             "description": "Estado efectivo: una suspensión vencida se devuelve como `ACTIVE`."
           },
@@ -6871,7 +7125,8 @@
             "enum": [
               "ACTIVE",
               "SUSPENDED",
-              "BANNED"
+              "BANNED",
+              "CLOSED"
             ],
             "description": "Estado efectivo: una suspensión vencida se devuelve como `ACTIVE`."
           },
@@ -7914,6 +8169,68 @@
           "lastMessagePreview",
           "user",
           "messages"
+        ]
+      },
+      "TrashItemDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "NOTE",
+              "FOLDER"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "Título de la nota, nombre de la carpeta o inicio de la descripción del post."
+          },
+          "thumbnailUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Miniatura firmada, si hay imagen."
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "purgeAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Cuándo se borra para siempre (`deletedAt` + días de retención)."
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "title",
+          "thumbnailUrl",
+          "deletedAt",
+          "purgeAt"
+        ]
+      },
+      "TrashListDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashItemDto"
+            }
+          },
+          "retentionDays": {
+            "type": "number",
+            "description": "Días que se conserva lo borrado antes de purgarlo."
+          }
+        },
+        "required": [
+          "items",
+          "retentionDays"
         ]
       }
     }

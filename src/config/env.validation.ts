@@ -38,6 +38,9 @@ export const envValidationSchema = Joi.object({
     }),
   MAIL_FROM_NAME: Joi.string().default('Micelio'),
 
+  TRASH_RETENTION_DAYS: Joi.number().integer().min(1).max(365).default(30),
+  ACCOUNT_DELETION_GRACE_DAYS: Joi.number().integer().min(1).max(365).default(30),
+
   AWS_REGION: Joi.string().required(),
   AWS_S3_BUCKET: Joi.string().required(),
   AWS_ACCESS_KEY_ID: Joi.string().required(),

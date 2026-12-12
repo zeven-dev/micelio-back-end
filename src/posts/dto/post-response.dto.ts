@@ -1,11 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { FileType, PostBlockType, PostKind } from '@prisma/client';
+import { FileType, PostBlockType, PostKind, PostVisibility } from '@prisma/client';
 import { UserPublicView } from '../../users/users.service';
 
 /** Un medio de la publicación, con URL firmada y su vencimiento (nunca una URL cruda de S3). */
 export class PostMediaResponseDto {
   @ApiProperty()
   id: string;
+
+  /** Archivo de biblioteca de este medio: lo que hay que reenviar en `media[]` al editar. */
+  @ApiProperty()
+  fileAssetId: string;
 
   @ApiProperty()
   order: number;
@@ -29,6 +33,10 @@ export class PostMediaResponseDto {
 
 /** Una imagen firmada suelta: la portada de una nota o la imagen de uno de sus bloques. */
 export class PostImageResponseDto {
+  /** Archivo de biblioteca: se reenvía tal cual al editar la nota, sin volver a elegir la imagen. */
+  @ApiProperty()
+  fileAssetId: string;
+
   @ApiProperty()
   url: string;
 
@@ -134,6 +142,14 @@ export class PostResponseDto {
   /** Solo en `kind: NOTE`. */
   @ApiPropertyOptional({ type: () => [PostBlockResponseDto] })
   blocks?: PostBlockResponseDto[];
+
+  /** Solo en `kind: NOTE`: quién puede ver la nota (las publicaciones `MEDIA` no lo traen). */
+  @ApiPropertyOptional({ enum: PostVisibility })
+  visibility?: PostVisibility;
+
+  /** Solo en `kind: NOTE` con `visibility: GROUP` **y solo para el autor**: la audiencia elegida. */
+  @ApiPropertyOptional({ type: () => [UserPublicView] })
+  audience?: UserPublicView[];
 }
 
 /** Respuesta de `PATCH /api/posts/reorder`. */

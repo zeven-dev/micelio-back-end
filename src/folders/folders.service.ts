@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -20,6 +21,13 @@ import { UpdateFolderDto } from './dto/update-folder.dto';
  */
 const MAX_TREE_DEPTH = 64;
 
+/** Una carpeta en la papelera tal como la necesita el módulo `trash`. */
+export interface TrashedFolderRef {
+  id: string;
+  name: string;
+  deletedAt: Date;
+}
+
 /** Un eslabón del breadcrumb: de la raíz hasta la carpeta pedida, ella incluida. */
 export interface FolderPathItem {
   id: string;
@@ -28,6 +36,8 @@ export interface FolderPathItem {
 
 @Injectable()
 export class FoldersService {
+  private readonly logger = new Logger(FoldersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
@@ -42,15 +52,18 @@ export class FoldersService {
       await this.findOneOrFail(parentId, userId);
     }
     return this.prisma.folder.findMany({
-      where: { userId, parentId },
+      where: { userId, parentId, deletedAt: null },
       orderBy: { createdAt: 'desc' },
-      include: { _count: { select: { files: true, children: true } } },
+      include: {
+        _count: { select: { files: true, children: { where: { deletedAt: null } } } },
+      },
     });
   }
 
   async findOneOrFail(id: string, userId: string): Promise<Folder> {
     const folder = await this.prisma.folder.findUnique({ where: { id } });
-    if (!folder) {
+    // Una carpeta en la papelera no existe para el resto de la app (`404`).
+    if (!folder || folder.deletedAt !== null) {
       throw new NotFoundException('Carpeta no encontrada');
     }
     if (folder.userId !== userId) {
@@ -65,7 +78,9 @@ export class FoldersService {
     const [count, path] = await Promise.all([
       this.prisma.folder.findUnique({
         where: { id },
-        select: { _count: { select: { files: true, children: true } } },
+        select: {
+          _count: { select: { files: true, children: { where: { deletedAt: null } } } },
+        },
       }),
       this.buildPath(folder),
     ]);
@@ -103,16 +118,150 @@ export class FoldersService {
     return this.prisma.folder.update({ where: { id }, data: { name, parentId } });
   }
 
+  /**
+   * Manda la carpeta y todo su subárbol (sub-carpetas y archivos) a la **papelera**: soft delete
+   * con el mismo `deletedAt` en todas, recuperable `TRASH_RETENTION_DAYS` días. Las carpetas del
+   * subárbol que ya estaban en la papelera conservan su fecha (siguen su propio plazo). Si algún
+   * archivo del subárbol lo usa una publicación o nota —viva **o en la papelera**— responde `409`:
+   * la fila de `post_media` los referencia con `Restrict` y la purga fallaría más adelante.
+   */
   async remove(id: string, userId: string) {
     await this.findOneOrFail(id, userId);
-    // Los ids del subárbol se recogen **antes** de borrar: después, la cascada ya no deja rastro
-    // de qué carpetas existían, y el listener de `files` los necesita para limpiar S3.
     const folderIds = await this.collectSubtreeIds(id);
 
-    // La FK autorreferente es ON DELETE CASCADE: borrar una carpeta se lleva sus sub-carpetas
-    // y, por la FK de `file_assets`, las filas de sus archivos. Esa cascada se detiene si algún
-    // archivo del subárbol está en una publicación (`post_media` referencia con `Restrict`):
-    // Postgres aborta el borrado completo y aquí se traduce a 409 en vez de un 500.
+    const used = await this.prisma.fileAsset.count({
+      where: {
+        folderId: { in: folderIds },
+        OR: [{ posts: { some: {} } }, { postCovers: { some: {} } }, { blockImages: { some: {} } }],
+      },
+    });
+    if (used > 0) {
+      throw new ConflictException(
+        'Esta carpeta contiene archivos usados en publicaciones o notas (incluida la papelera); ' +
+          'borra primero esas publicaciones',
+      );
+    }
+
+    await this.prisma.folder.updateMany({
+      where: { id: { in: folderIds }, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+  }
+
+  // ---- Papelera (la orquesta el módulo `trash`) ----
+
+  /** Carpetas raíz de borrado del usuario (las de un subárbol borrado de golpe salen una vez). */
+  async listTrashed(userId: string, limit: number): Promise<TrashedFolderRef[]> {
+    const rows = await this.prisma.folder.findMany({
+      where: { userId, deletedAt: { not: null } },
+      orderBy: [{ deletedAt: 'desc' }, { id: 'desc' }],
+      take: limit * 4,
+      select: {
+        id: true,
+        name: true,
+        deletedAt: true,
+        parent: { select: { deletedAt: true } },
+      },
+    });
+    // Una carpeta cuyo padre cayó en el mismo borrado no se lista aparte: viaja con él.
+    return rows
+      .filter((row) => row.parent?.deletedAt?.getTime() !== row.deletedAt!.getTime())
+      .slice(0, limit)
+      .map((row) => ({ id: row.id, name: row.name, deletedAt: row.deletedAt! }));
+  }
+
+  /**
+   * Saca una carpeta de la papelera con lo que cayó con ella. Si su carpeta madre sigue viva
+   * vuelve ahí; si no, a la raíz. Si el nombre ya está ocupado, se le agrega ` (restaurada)`.
+   */
+  async restore(id: string, userId: string): Promise<void> {
+    const folder = await this.requireTrashed(id, userId);
+    const stamp = folder.deletedAt!;
+    const subtree = await this.collectSubtreeIds(id);
+    const sameBatch = await this.prisma.folder.findMany({
+      where: { id: { in: subtree }, deletedAt: stamp },
+      select: { id: true },
+    });
+
+    let parentId = folder.parentId;
+    if (parentId !== null) {
+      const parent = await this.prisma.folder.findUnique({
+        where: { id: parentId },
+        select: { deletedAt: true },
+      });
+      if (!parent || parent.deletedAt !== null) parentId = null;
+    }
+    let name = folder.name;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const taken = await this.prisma.folder.findFirst({
+        where: { userId, parentId, name, deletedAt: null },
+        select: { id: true },
+      });
+      if (!taken) break;
+      name = `${name} (restaurada)`;
+    }
+    await this.prisma.$transaction([
+      this.prisma.folder.update({ where: { id }, data: { name, parentId } }),
+      this.prisma.folder.updateMany({
+        where: { id: { in: sameBatch.map((row) => row.id) } },
+        data: { deletedAt: null },
+      }),
+    ]);
+  }
+
+  /** Borrado definitivo desde la papelera (solo su dueño, solo si ya está en ella). */
+  async purgeOwned(id: string, userId: string): Promise<void> {
+    await this.requireTrashed(id, userId);
+    await this.purgeFolder(id, userId);
+  }
+
+  /**
+   * Purga las carpetas que llevan en la papelera desde antes de `cutoff` (job diario). Tolera
+   * fallos por ítem. Devuelve cuántas carpetas raíz de borrado purgó.
+   */
+  async purgeExpired(cutoff: Date, batch = 200): Promise<number> {
+    const expired = await this.prisma.folder.findMany({
+      where: { deletedAt: { lt: cutoff } },
+      orderBy: { deletedAt: 'asc' },
+      take: batch,
+      select: { id: true, userId: true },
+    });
+    let purged = 0;
+    for (const folder of expired) {
+      try {
+        // Puede haberse ido ya con una ancestra purgada antes en este mismo lote.
+        const still = await this.prisma.folder.findUnique({
+          where: { id: folder.id },
+          select: { id: true },
+        });
+        if (!still) continue;
+        await this.purgeFolder(folder.id, folder.userId);
+        purged += 1;
+      } catch (error) {
+        this.logger.error(`No se pudo purgar la carpeta ${folder.id}: ${String(error)}`);
+      }
+    }
+    return purged;
+  }
+
+  private async requireTrashed(id: string, userId: string): Promise<Folder> {
+    const folder = await this.prisma.folder.findUnique({ where: { id } });
+    if (!folder || folder.deletedAt === null) {
+      throw new NotFoundException('Esa carpeta no está en la papelera');
+    }
+    if (folder.userId !== userId) {
+      throw new ForbiddenException('No tienes acceso a esta carpeta');
+    }
+    return folder;
+  }
+
+  /**
+   * Hard delete: los ids del subárbol se recogen **antes** (la cascada no deja rastro) y el
+   * evento `folder.deleted` pide a `files` limpiar los binarios de S3 por prefijo. La FK
+   * `Restrict` de `post_media` puede frenarlo (un archivo usado) → `409`.
+   */
+  private async purgeFolder(id: string, userId: string): Promise<void> {
+    const folderIds = await this.collectSubtreeIds(id);
     try {
       await this.prisma.folder.delete({ where: { id } });
     } catch (error) {
@@ -123,8 +272,6 @@ export class FoldersService {
       }
       throw error;
     }
-
-    // Solo tras un borrado exitoso: el evento significa "esto ya no existe en la base".
     this.eventEmitter.emit(DOMAIN_EVENTS.FOLDER_DELETED, {
       userId,
       folderIds,
@@ -208,7 +355,13 @@ export class FoldersService {
     excludeId?: string,
   ): Promise<void> {
     const sibling = await this.prisma.folder.findFirst({
-      where: { userId, parentId, name, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      where: {
+        userId,
+        parentId,
+        name,
+        deletedAt: null,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+      },
       select: { id: true },
     });
     if (sibling) {

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PostBlockType } from '@prisma/client';
+import { PostBlockType, PostVisibility } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -18,6 +18,9 @@ import {
   MAX_BLOCK_TEXT_LENGTH,
   MAX_CAPTION_LENGTH,
 } from '../utils/note-blocks.util';
+
+/** Máximo de personas en la audiencia de una nota `GROUP`. */
+export const MAX_AUDIENCE_SIZE = 50;
 
 /** Largo máximo del título de una nota. */
 export const MAX_NOTE_TITLE_LENGTH = 140;
@@ -92,4 +95,26 @@ export class CreateNoteDto {
   @ValidateNested({ each: true })
   @Type(() => NoteBlockInputDto)
   blocks: NoteBlockInputDto[];
+
+  @ApiPropertyOptional({
+    enum: PostVisibility,
+    description:
+      'Quién puede ver la nota: `PUBLIC` (default), `FOLLOWERS` (follow mutuo con el autor) o ' +
+      '`GROUP` (solo `audienceUserIds`).',
+  })
+  @IsOptional()
+  @IsEnum(PostVisibility)
+  visibility?: PostVisibility;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Personas de la audiencia. Obligatorio (≥1) con `GROUP`, prohibido con otra visibilidad. ' +
+      'Deben ser follows mutuos del autor. Máx. 50.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_AUDIENCE_SIZE)
+  @IsUUID('4', { each: true })
+  audienceUserIds?: string[];
 }

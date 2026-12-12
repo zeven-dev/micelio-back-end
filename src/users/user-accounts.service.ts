@@ -29,6 +29,7 @@ export interface AuthState {
   statusReason: string | null;
   tokenVersion: number;
   lastSeenAt: Date | null;
+  deletionScheduledAt: Date | null;
 }
 
 /** Fila de usuario para el panel de administración (incluye datos que nunca salen en `UserPublic`). */
@@ -72,6 +73,7 @@ const AUTH_STATE_SELECT = {
   statusReason: true,
   tokenVersion: true,
   lastSeenAt: true,
+  deletionScheduledAt: true,
 } satisfies Prisma.UserSelect;
 
 const ADMIN_ROW_SELECT = {

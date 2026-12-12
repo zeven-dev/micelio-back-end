@@ -3,12 +3,19 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DOMAIN_EVENTS } from '../events/domain-events';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
+import { PostAccessService } from './post-access.service';
 import { PostInteractionsService } from './post-interactions.service';
 
 const ADA = { id: 'ada-1', username: 'ada', isPublic: false };
 const VIEWER = 'viewer-1';
 const POST_ID = 'post-1';
-const POST_REF = { id: POST_ID, authorId: ADA.id, tags: ['arte'] };
+const POST_REF = {
+  id: POST_ID,
+  authorId: ADA.id,
+  tags: ['arte'],
+  visibility: 'PUBLIC',
+  deletedAt: null,
+};
 
 describe('PostInteractionsService', () => {
   let service: PostInteractionsService;
@@ -42,6 +49,7 @@ describe('PostInteractionsService', () => {
     canViewContentOf: jest.Mock;
   };
   let events: { emit: jest.Mock };
+  let access: { canViewPost: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -82,12 +90,33 @@ describe('PostInteractionsService', () => {
       canViewContentOf: jest.fn().mockResolvedValue(true),
     };
     events = { emit: jest.fn() };
+    access = { canViewPost: jest.fn().mockResolvedValue(true) };
 
     service = new PostInteractionsService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
       events as unknown as EventEmitter2,
+      access as unknown as PostAccessService,
     );
+  });
+
+  describe('privacidad de la nota y papelera', () => {
+    it('una nota que el viewer no puede ver responde 404 (como si no existiera)', async () => {
+      access.canViewPost.mockResolvedValue(false);
+      await expect(service.like(POST_ID, VIEWER)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.like.create).not.toHaveBeenCalled();
+    });
+
+    it('una publicación en la papelera responde 404 a las interacciones', async () => {
+      prisma.post.findUnique.mockResolvedValue({ ...POST_REF, deletedAt: new Date() });
+      await expect(service.like(POST_ID, VIEWER)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.save(POST_ID, VIEWER)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('consulta la regla con el viewer y el post completo', async () => {
+      await service.like(POST_ID, VIEWER);
+      expect(access.canViewPost).toHaveBeenCalledWith(POST_REF, VIEWER);
+    });
   });
 
   describe('likes', () => {

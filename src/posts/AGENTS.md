@@ -167,6 +167,12 @@ que `users` depende de este módulo (`countByAuthorIds`) además de que este mó
 `posts`. `forwardRef` aparece en `PostsService` y en `PostInteractionsService`, las dos puntas
 que inyectan `UsersService` desde aquí. Ver la desviación 5 de `docs/ARCHITECTURE.md`.
 
+## Privacidad por nota y papelera (2026-12-12)
+- **`PostAccessService` es la única regla** de quién ve una nota: `canViewPost(post, viewerId?)` y `visibleWhere(viewerId?)`. Toda consulta de `post` que no sea del autor sobre lo suyo o de la papelera debe llevar `AND: [visible]`. No reimplementarla.
+- `DELETE /api/posts/:id` es **soft delete**; `restore`/`purgeOwned`/`purgeExpired`/`listTrashed` los orquesta `src/trash`. Un post en la papelera es `404` para todos (incluidos like/guardar/comentar).
+- Notas: `visibility` + `audienceUserIds` (solo `GROUP`; mutuos del autor, ≤ 50). Solo el autor ve `audience`.
+- Imágenes de nota/medios exponen `fileAssetId` para editar sin volver a elegir.
+
 ## Pendiente (fases siguientes, no improvisar aquí)
 - **Feed v2** (Fase 5): el mismo endpoint gana los boosts por afinidad. La respuesta y el cursor
   no cambian (notas incluidas), así que los clientes no se tocan.

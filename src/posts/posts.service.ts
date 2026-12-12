@@ -4,11 +4,20 @@ import {
   forwardRef,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Post, PostBlock, PostBlockType, PostKind, PostMedia, Prisma } from '@prisma/client';
+import {
+  Post,
+  PostBlock,
+  PostBlockType,
+  PostKind,
+  PostMedia,
+  PostVisibility,
+  Prisma,
+} from '@prisma/client';
 import {
   CursorPage,
   CursorPaginationDto,
@@ -31,6 +40,7 @@ import {
 } from './dto/post-response.dto';
 import { ReorderPostsDto } from './dto/reorder-posts.dto';
 import { SavedPostItemDto } from './dto/save-response.dto';
+import { PostAccessService } from './post-access.service';
 import { UpdateNoteDto } from './dto/update-note.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import {
@@ -51,6 +61,15 @@ const POST_INCLUDE = {
   media: { orderBy: { order: 'asc' as const } },
   blocks: { orderBy: { position: 'asc' as const } },
 };
+
+/** Una entrada de la papelera tal como la necesita el módulo `trash`. */
+export interface TrashedPostRef {
+  id: string;
+  kind: PostKind;
+  title: string | null;
+  thumbnailUrl: string | null;
+  deletedAt: Date;
+}
 
 /** Un candidato del home con su clave de orden ya calculada para este viewer. */
 interface RankedPost {
@@ -114,6 +133,8 @@ function isSavedCursor(value: unknown): value is SavedCursor {
 
 @Injectable()
 export class PostsService {
+  private readonly logger = new Logger(PostsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     // Ciclo real con `users` desde la Fase 4.5 (el perfil cuenta publicaciones, los posts
@@ -126,6 +147,7 @@ export class PostsService {
     // Likes, guardados y comentarios de un post: mismo módulo, sin ciclo (`PostInteractionsService`
     // no depende de `PostsService`).
     private readonly postInteractions: PostInteractionsService,
+    private readonly access: PostAccessService,
     private readonly filesService: FilesService,
     private readonly configService: ConfigService,
     @Inject(STORAGE_SERVICE) private readonly storageService: StorageService,
@@ -178,6 +200,8 @@ export class PostsService {
     assertBlocksAreValid(dto.blocks);
     await this.assertNoteAssetsAreUsable(dto.coverFileAssetId, dto.blocks, authorId);
     const tags = buildTags(dto.tags, noteTextForTags(dto.title, dto.blocks));
+    const visibility = dto.visibility ?? PostVisibility.PUBLIC;
+    const audienceIds = await this.resolveAudience(authorId, visibility, dto.audienceUserIds);
 
     const post = await this.prisma.post.create({
       data: {
@@ -186,8 +210,12 @@ export class PostsService {
         title: dto.title,
         tags,
         position: 0,
+        visibility,
         coverFileAssetId: dto.coverFileAssetId ?? null,
         blocks: { create: toBlockRows(dto.blocks) },
+        ...(audienceIds.length > 0
+          ? { audience: { create: audienceIds.map((userId) => ({ userId })) } }
+          : {}),
       },
       include: POST_INCLUDE,
     });
@@ -206,7 +234,7 @@ export class PostsService {
       where: { id },
       include: POST_INCLUDE,
     });
-    if (!post) {
+    if (!post || post.deletedAt !== null) {
       throw new NotFoundException('Publicación no encontrada');
     }
     // Oculta por moderación: solo su autor la sigue viendo (con el aviso en `hidden`).
@@ -215,6 +243,10 @@ export class PostsService {
     }
     if (!(await this.usersService.canViewContentOf(post.authorId, viewerId))) {
       throw new ForbiddenException('Este perfil es privado');
+    }
+    // Privacidad de la nota: sin acceso responde igual que si no existiera (no revela que hay).
+    if (!(await this.access.canViewPost(post, viewerId))) {
+      throw new NotFoundException('Publicación no encontrada');
     }
     return this.toResponse(post, viewerId);
   }
@@ -296,16 +328,17 @@ export class PostsService {
 
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isFeedCursor) : null;
+    const visible = await this.access.visibleWhere(viewerId);
     const posts = await this.prisma.post.findMany({
       where: {
         authorId: author.id,
         kind: PostKind.MEDIA,
-        AND: [this.visibleTo(viewerId)],
         // `position` no es único: el desempate por `id` es lo que hace que la página siguiente
         // reanude exactamente donde terminó la anterior.
         ...(cursor
           ? { OR: [{ position: { gt: cursor.p } }, { position: cursor.p, id: { gt: cursor.id } }] }
           : {}),
+        AND: [visible, this.visibleTo(viewerId)],
       },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
       take: limit + 1,
@@ -341,11 +374,11 @@ export class PostsService {
 
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isSavedCursor) : null;
+    const visible = await this.access.visibleWhere(viewerId);
     const notes = await this.prisma.post.findMany({
       where: {
         authorId: author.id,
         kind: PostKind.NOTE,
-        AND: [this.visibleTo(viewerId)],
         ...(cursor
           ? {
               OR: [
@@ -354,6 +387,7 @@ export class PostsService {
               ],
             }
           : {}),
+        AND: [visible, this.visibleTo(viewerId)],
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -429,6 +463,22 @@ export class PostsService {
       authorId,
     );
 
+    const nextVisibility = dto.visibility ?? current.visibility;
+    // `undefined` = no tocar la audiencia; arreglo = reemplazarla (vacío = limpiarla).
+    let nextAudience: string[] | undefined;
+    if (nextVisibility === PostVisibility.GROUP) {
+      if (dto.audienceUserIds !== undefined) {
+        nextAudience = await this.resolveAudience(authorId, nextVisibility, dto.audienceUserIds);
+      } else if (current.visibility !== PostVisibility.GROUP) {
+        throw new BadRequestException('Elige las personas del grupo (audienceUserIds)');
+      }
+    } else {
+      if (dto.audienceUserIds !== undefined) {
+        throw new BadRequestException('audienceUserIds solo se usa con visibilidad GROUP');
+      }
+      nextAudience = [];
+    }
+
     const title = dto.title ?? current.title!;
     const blocksForTags: { text?: string | null }[] = dto.blocks ?? current.blocks;
     const tags =
@@ -442,11 +492,18 @@ export class PostsService {
         // con el arreglo del cliente sin diffs frágiles, igual que `media` en publicaciones.
         await tx.postBlock.deleteMany({ where: { postId: id } });
       }
+      if (nextAudience !== undefined) {
+        await tx.postAudience.deleteMany({ where: { postId: id } });
+      }
       return tx.post.update({
         where: { id },
         data: {
           title,
           tags,
+          visibility: nextVisibility,
+          ...(nextAudience !== undefined && nextAudience.length > 0
+            ? { audience: { create: nextAudience.map((userId) => ({ userId })) } }
+            : {}),
           coverFileAssetId:
             dto.coverFileAssetId !== undefined ? dto.coverFileAssetId : current.coverFileAssetId,
           ...(dto.blocks !== undefined ? { blocks: { create: toBlockRows(dto.blocks) } } : {}),
@@ -459,17 +516,117 @@ export class PostsService {
   }
 
   /**
-   * Borra la publicación (sus `post_media` caen por cascada; los archivos siguen en la
-   * biblioteca). Las posiciones restantes conservan su orden relativo aunque quede un hueco
-   * en la numeración: el orden es lo que importa, no que los índices sean consecutivos.
+   * Manda la publicación (o nota) a la **papelera**: soft delete, recuperable
+   * `TRASH_RETENTION_DAYS` días (`GET /api/me/trash`). Desaparece de todo menos de la papelera
+   * de su autor; sus avisos se limpian (`post.deleted`). Los archivos se conservan hasta la
+   * purga (`purge`). Las posiciones restantes conservan su orden relativo aunque quede un
+   * hueco: el orden es lo que importa, no que los índices sean consecutivos.
    */
   async remove(id: string, authorId: string): Promise<void> {
-    const post = await this.findOwnedOrFail(id, authorId);
-    await this.prisma.post.delete({ where: { id } });
+    await this.findOwnedOrFail(id, authorId);
+    await this.prisma.post.update({ where: { id }, data: { deletedAt: new Date() } });
     this.eventEmitter.emit(DOMAIN_EVENTS.POST_DELETED, { postId: id } satisfies PostDeletedEvent);
+  }
+
+  // ---- Papelera (la orquesta el módulo `trash`) ----
+
+  /** Publicaciones y notas en la papelera del autor, más recientemente borradas primero. */
+  async listTrashed(authorId: string, limit: number): Promise<TrashedPostRef[]> {
+    const posts = await this.prisma.post.findMany({
+      where: { authorId, deletedAt: { not: null } },
+      orderBy: [{ deletedAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+      include: POST_INCLUDE,
+    });
+    const assets = new Map(
+      (await this.filesService.findManyByIds(thumbnailAssetIds(posts))).map((asset) => [
+        asset.id,
+        asset,
+      ]),
+    );
+    return Promise.all(
+      posts.map(async (post) => {
+        const assetId = thumbnailAssetIds([post])[0];
+        const asset = assetId ? assets.get(assetId) : undefined;
+        const thumbnailUrl =
+          asset && asset.type === 'IMAGE'
+            ? (await this.storageService.getSignedDownload(asset.key)).url
+            : null;
+        return {
+          id: post.id,
+          kind: post.kind,
+          title:
+            post.kind === PostKind.NOTE
+              ? (post.title ?? '')
+              : (post.description ?? '').slice(0, 80) || null,
+          thumbnailUrl,
+          deletedAt: post.deletedAt!,
+        };
+      }),
+    );
+  }
+
+  /** Saca una publicación de la papelera (solo su autor). `404` si no está en ella. */
+  async restore(id: string, authorId: string): Promise<void> {
+    const post = await this.prisma.post.findUnique({
+      where: { id },
+      select: { authorId: true, deletedAt: true },
+    });
+    if (!post || post.deletedAt === null) {
+      throw new NotFoundException('Esa publicación no está en la papelera');
+    }
+    if (post.authorId !== authorId) {
+      throw new ForbiddenException('Esta publicación no es tuya');
+    }
+    await this.prisma.post.update({ where: { id }, data: { deletedAt: null } });
+  }
+
+  /**
+   * Borrado definitivo desde la papelera (solo su autor, solo si ya está en ella). Borra la fila
+   * y los archivos sueltos que ya nadie use.
+   */
+  async purgeOwned(id: string, authorId: string): Promise<void> {
+    const post = await this.prisma.post.findUnique({
+      where: { id },
+      include: POST_INCLUDE,
+    });
+    if (!post || post.deletedAt === null) {
+      throw new NotFoundException('Esa publicación no está en la papelera');
+    }
+    if (post.authorId !== authorId) {
+      throw new ForbiddenException('Esta publicación no es tuya');
+    }
+    await this.purgeRow(post);
+  }
+
+  /**
+   * Purga lo que lleva en la papelera desde antes de `cutoff` (job diario). Tolera fallos por
+   * ítem: registra y sigue con el resto. Devuelve cuántas borró.
+   */
+  async purgeExpired(cutoff: Date, batch = 200): Promise<number> {
+    const expired = await this.prisma.post.findMany({
+      where: { deletedAt: { lt: cutoff } },
+      orderBy: { deletedAt: 'asc' },
+      take: batch,
+      include: POST_INCLUDE,
+    });
+    let purged = 0;
+    for (const post of expired) {
+      try {
+        await this.purgeRow(post);
+        purged += 1;
+      } catch (error) {
+        this.logger.error(`No se pudo purgar la publicación ${post.id}: ${String(error)}`);
+      }
+    }
+    return purged;
+  }
+
+  private async purgeRow(post: PostWithRelations): Promise<void> {
+    await this.prisma.post.delete({ where: { id: post.id } });
     // Como en Instagram: los archivos subidos directo al publicar (sin carpeta) se van con la
     // publicación; los de la biblioteca se quedan.
-    await this.filesService.removeUnusedLoose(fileAssetIdsOf(post), authorId);
+    await this.filesService.removeUnusedLoose(fileAssetIdsOf(post), post.authorId);
   }
 
   /**
@@ -480,7 +637,7 @@ export class PostsService {
     // Solo `MEDIA`: si `orderedIds` trae el id de una nota, no aparece en `ownedIds` y la
     // comprobación de abajo falla con el mismo 400 — es justo el rechazo que pide el contrato.
     const owned = await this.prisma.post.findMany({
-      where: { authorId, kind: PostKind.MEDIA },
+      where: { authorId, kind: PostKind.MEDIA, deletedAt: null },
       select: { id: true },
     });
     const ownedIds = new Set(owned.map((post) => post.id));
@@ -527,8 +684,12 @@ export class PostsService {
 
     // Visibilidad (regla de `social`): de los seguidos, se ven los públicos y los de follow
     // mutuo. Un seguido privado que no me sigue de vuelta no aporta nada al home.
-    const publicFollowed = await this.usersService.filterPublicIds(followedIds);
-    const visibleFollowed = new Set([...publicFollowed, ...mutualIds]);
+    // Cuentas en pie: una cerrada (o suspendida/baneada) no aporta nada, ni siquiera en mutuo.
+    const [publicFollowed, activeMutual] = await Promise.all([
+      this.usersService.filterPublicIds(followedIds),
+      this.usersService.filterActiveUserIds(mutualIds),
+    ]);
+    const visibleFollowed = new Set([...publicFollowed, ...activeMutual]);
     const favorites = favoriteIds.filter((id) => visibleFollowed.has(id));
     // Como en Instagram, lo que el viewer publica entra a su propio home (stream S, sin boost):
     // así ve su publicación arriba apenas la crea, en vez de solo en su perfil.
@@ -540,10 +701,12 @@ export class PostsService {
     // Descubrimiento: perfiles públicos que el viewer no sigue (ni él mismo).
     const discoveryIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
 
+    // Privacidad por nota: una sola vez por página, la comparten los tres streams.
+    const visible = await this.access.visibleWhere(viewerId);
     const [boosted, unboosted, discovery] = await Promise.all([
-      this.fetchRanked(favorites, FAVORITE_BOOST_MS, cursor?.s ?? null, limit),
-      this.fetchRanked(plain, 0, cursor?.s ?? null, limit),
-      this.fetchRanked(discoveryIds, 0, cursor?.d ?? null, limit),
+      this.fetchRanked(favorites, FAVORITE_BOOST_MS, cursor?.s ?? null, limit, visible),
+      this.fetchRanked(plain, 0, cursor?.s ?? null, limit, visible),
+      this.fetchRanked(discoveryIds, 0, cursor?.d ?? null, limit, visible),
     ]);
 
     // S es la unión de favoritos (con boost) y no favoritos, reordenada por `rankAt`.
@@ -602,6 +765,7 @@ export class PostsService {
     boostMs: number,
     mark: [string, string] | null,
     limit: number,
+    visible: Prisma.PostWhereInput,
   ): Promise<RankedPost[]> {
     if (authorIds.length === 0) return [];
 
@@ -613,6 +777,7 @@ export class PostsService {
         ...(after && mark
           ? { OR: [{ createdAt: { lt: after } }, { createdAt: after, id: { lt: mark[1] } }] }
           : {}),
+        AND: [visible],
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -700,6 +865,7 @@ export class PostsService {
   ): Promise<CursorPage<PostResponseDto>> {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isSavedCursor) : null;
+    const visible = await this.access.visibleWhere(viewerId);
     const posts = await this.prisma.post.findMany({
       where: {
         AND: [
@@ -712,6 +878,7 @@ export class PostsService {
                 ],
               }
             : {},
+          visible,
         ],
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -756,10 +923,26 @@ export class PostsService {
     const last = page[page.length - 1];
     // El `Post` completo (medios firmados, contadores…) se arma con `findManyByIdsForViewer`:
     // la fila de `saved_posts` solo tiene el `postId`.
-    const posts = await this.findManyByIdsForViewer(
+    const found = await this.findManyByIdsForViewer(
       page.map((row) => row.postId),
       userId,
     );
+    // Un guardado de una cuenta que dejó de ser visible (privada sin follow mutuo, baneada o
+    // suspendida) no se muestra, igual que en notificaciones.
+    const authorIds = [...new Set([...found.values()].map((post) => post.author.id))];
+    const activeAuthors = await this.usersService.filterActiveUserIds(authorIds);
+    const canView = new Map<string, boolean>(
+      await Promise.all(
+        authorIds.map(
+          async (id) =>
+            [
+              id,
+              activeAuthors.has(id) && (await this.usersService.canViewContentOf(id, userId)),
+            ] as const,
+        ),
+      ),
+    );
+    const posts = new Map([...found].filter(([, post]) => canView.get(post.author.id)));
 
     return {
       items: page.flatMap((row): SavedPostItemDto[] => {
@@ -782,8 +965,9 @@ export class PostsService {
   ): Promise<Map<string, PostResponseDto>> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return new Map();
+    const visible = await this.access.visibleWhere(viewerId);
     const posts = await this.prisma.post.findMany({
-      where: { id: { in: unique }, ...this.visibleTo(viewerId) },
+      where: { id: { in: unique }, AND: [visible, this.visibleTo(viewerId)] },
       include: POST_INCLUDE,
     });
     const responses = await this.toResponseList(posts, viewerId);
@@ -798,15 +982,70 @@ export class PostsService {
    * autores sin filas de ese `kind` no salen en el `groupBy`; quien llama resuelve la ausencia
    * como `0`.
    */
-  async countByAuthorIds(authorIds: string[], kind: PostKind): Promise<Map<string, number>> {
+  async countByAuthorIds(
+    authorIds: string[],
+    kind: PostKind,
+    viewerId?: string,
+  ): Promise<Map<string, number>> {
     const unique = [...new Set(authorIds)];
     if (unique.length === 0) return new Map();
+    // Las notas se cuentan **para quien mira**: una nota privada no cuenta (ni se delata) a
+    // quien no puede verla. Las publicaciones `MEDIA` son siempre públicas.
+    const visible: Prisma.PostWhereInput =
+      kind === PostKind.NOTE ? await this.access.visibleWhere(viewerId) : { deletedAt: null };
     const grouped = await this.prisma.post.groupBy({
       by: ['authorId'],
-      where: { authorId: { in: unique }, kind },
+      where: { authorId: { in: unique }, kind, AND: [visible] },
       _count: { _all: true },
     });
     return new Map(grouped.map((row) => [row.authorId, row._count._all]));
+  }
+
+  /**
+   * Audiencia de una nota: solo `GROUP` la admite (y la exige). Devuelve los ids validados
+   * (`PostAccessService.assertAudience`) o `[]` para el resto de visibilidades.
+   */
+  private async resolveAudience(
+    authorId: string,
+    visibility: PostVisibility,
+    audienceUserIds: string[] | undefined,
+  ): Promise<string[]> {
+    if (visibility === PostVisibility.GROUP) {
+      return this.access.assertAudience(authorId, audienceUserIds ?? []);
+    }
+    if (audienceUserIds !== undefined && audienceUserIds.length > 0) {
+      throw new BadRequestException('audienceUserIds solo se usa con visibilidad GROUP');
+    }
+    return [];
+  }
+
+  /** Audiencias de las notas `GROUP` **del propio viewer** de esta página (una consulta). */
+  private async loadAudiences(
+    posts: PostWithRelations[],
+    viewerId: string,
+  ): Promise<Map<string, UserPublicView[]>> {
+    const own = posts.filter(
+      (post) =>
+        post.authorId === viewerId &&
+        post.kind === PostKind.NOTE &&
+        post.visibility === PostVisibility.GROUP,
+    );
+    if (own.length === 0) return new Map();
+    const rows = await this.prisma.postAudience.findMany({
+      where: { postId: { in: own.map((post) => post.id) } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const views = await this.usersService.getPublicViewsByIds(
+      rows.map((row) => row.userId),
+      viewerId,
+    );
+    const byPost = new Map<string, UserPublicView[]>();
+    for (const row of rows) {
+      const view = views.get(row.userId);
+      if (!view) continue;
+      byPost.set(row.postId, [...(byPost.get(row.postId) ?? []), view]);
+    }
+    return byPost;
   }
 
   private async findOwnedOrFail(id: string, authorId: string): Promise<PostWithRelations> {
@@ -814,7 +1053,7 @@ export class PostsService {
       where: { id },
       include: POST_INCLUDE,
     });
-    if (!post) {
+    if (!post || post.deletedAt !== null) {
       throw new NotFoundException('Publicación no encontrada');
     }
     if (post.authorId !== authorId) {
@@ -897,9 +1136,12 @@ export class PostsService {
     const assets = new Map(
       (await this.filesService.findManyByIds(assetIds)).map((asset) => [asset.id, asset]),
     );
+    const audiences = await this.loadAudiences(posts, viewerId);
 
     return Promise.all(
-      posts.map((post) => this.buildPostView(post, viewerId, authors, assets, interactions)),
+      posts.map((post) =>
+        this.buildPostView(post, viewerId, authors, assets, interactions, audiences),
+      ),
     );
   }
 
@@ -909,6 +1151,7 @@ export class PostsService {
     authors: Map<string, UserPublicView>,
     assets: Map<string, LibraryAssetRef>,
     interactions: Map<string, PostInteractionInfo>,
+    audiences: Map<string, UserPublicView[]>,
   ): Promise<PostResponseDto> {
     const author = authors.get(post.authorId);
     if (!author) {
@@ -945,6 +1188,11 @@ export class PostsService {
         excerpt: deriveExcerpt(post.blocks),
         cover,
         blocks,
+        visibility: post.visibility,
+        // La audiencia solo la conoce el autor (nadie más sabe quién más ve la nota).
+        ...(isAuthor && post.visibility === PostVisibility.GROUP
+          ? { audience: audiences.get(post.id) ?? [] }
+          : {}),
       };
     }
 
@@ -978,6 +1226,7 @@ export class PostsService {
     if (!asset) return null;
     const { url, expiresAt } = await this.storageService.getSignedDownload(asset.key);
     return {
+      fileAssetId: asset.id,
       url,
       expiresAt,
       width: asset.width,
@@ -992,6 +1241,7 @@ export class PostsService {
     const { url, expiresAt } = await this.storageService.getSignedDownload(asset.key);
     return {
       id: media.id,
+      fileAssetId: media.fileAssetId,
       order: media.order,
       type: asset.type,
       url,
@@ -1043,4 +1293,15 @@ function fileAssetIdsOf(post: PostWithRelations): string[] {
     post.coverFileAssetId,
   ];
   return [...new Set(ids.filter((id): id is string => id !== null))];
+}
+
+/** Primer archivo "mostrable" de cada post (portada de nota, primer medio) para las miniaturas. */
+function thumbnailAssetIds(posts: PostWithRelations[]): string[] {
+  return posts.flatMap((post) => {
+    const id =
+      post.kind === PostKind.NOTE
+        ? (post.coverFileAssetId ?? post.blocks.find((b) => b.fileAssetId)?.fileAssetId)
+        : post.media[0]?.fileAssetId;
+    return id ? [id] : [];
+  });
 }

@@ -24,6 +24,7 @@ export const DOMAIN_EVENTS = {
   MODERATION_NOTICE: 'moderation.notice',
   TICKET_REPLIED: 'ticket.replied',
   TICKET_CLOSED: 'ticket.closed',
+  USER_DELETED: 'user.deleted',
 } as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];
@@ -114,6 +115,14 @@ export interface UserFollowedEvent {
 export interface UserUnfollowedEvent {
   followerId: string;
   followedId: string;
+}
+
+/**
+ * Una cuenta se borró definitivamente (cierre pedido por el usuario y gracia vencida). Las filas
+ * con FK ya cayeron por cascada; `notifications` (sin FK a propósito) limpia sus avisos.
+ */
+export interface UserDeletedEvent {
+  userId: string;
 }
 
 /**

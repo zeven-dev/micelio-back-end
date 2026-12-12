@@ -92,6 +92,7 @@ sincronizadas.
 | `src/search` | Búsqueda de cuentas/publicaciones/notas y Explore (Fase 9) | [`src/search/AGENTS.md`](src/search/AGENTS.md) |
 | `src/social` | Follows, favoritos y la regla de visibilidad | [`src/social/AGENTS.md`](src/social/AGENTS.md) |
 | `src/mail` | Correo transaccional (Brevo; consola en desarrollo) detrás de `MailService` | [`src/mail/AGENTS.md`](src/mail/AGENTS.md) |
+| `src/trash` | Papelera de 30 días: listar, restaurar, borrar definitivo y purga (orquesta posts y folders) | [`src/trash/AGENTS.md`](src/trash/AGENTS.md) |
 | `src/storage` | Abstracción de almacenamiento (interfaz + S3) | [`src/storage/AGENTS.md`](src/storage/AGENTS.md) |
 | `src/prisma` | Cliente Prisma como módulo global | [`src/prisma/AGENTS.md`](src/prisma/AGENTS.md) |
 | `src/common` | Filtros, interceptores, guards y decoradores transversales | [`src/common/AGENTS.md`](src/common/AGENTS.md) |

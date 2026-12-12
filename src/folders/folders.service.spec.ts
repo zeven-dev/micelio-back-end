@@ -19,11 +19,14 @@ describe('FoldersService', () => {
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
       delete: jest.Mock;
     };
+    fileAsset: { count: jest.Mock };
+    $transaction: jest.Mock;
   };
 
-  const root = { id: 'root', userId: 'user-1', name: 'Fotos', parentId: null };
+  const root = { id: 'root', userId: 'user-1', name: 'Fotos', parentId: null, deletedAt: null };
 
   beforeEach(() => {
     prisma = {
@@ -33,8 +36,11 @@ describe('FoldersService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         delete: jest.fn(),
       },
+      fileAsset: { count: jest.fn().mockResolvedValue(0) },
+      $transaction: jest.fn().mockResolvedValue([]),
     };
     events = { emit: jest.fn() };
     foldersService = new FoldersService(
@@ -48,7 +54,7 @@ describe('FoldersService', () => {
       prisma.folder.findMany.mockResolvedValue([]);
       await foldersService.findAllForUser('user-1');
       expect(prisma.folder.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { userId: 'user-1', parentId: null } }),
+        expect.objectContaining({ where: { userId: 'user-1', parentId: null, deletedAt: null } }),
       );
     });
 
@@ -59,7 +65,7 @@ describe('FoldersService', () => {
       await foldersService.findAllForUser('user-1', 'root');
 
       expect(prisma.folder.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { userId: 'user-1', parentId: 'root' } }),
+        expect.objectContaining({ where: { userId: 'user-1', parentId: 'root', deletedAt: null } }),
       );
     });
 
@@ -90,7 +96,13 @@ describe('FoldersService', () => {
 
   describe('findOneWithPath', () => {
     it('returns the breadcrumb from the root down to the folder', async () => {
-      const child = { id: 'child', userId: 'user-1', name: 'Bocetos', parentId: 'root' };
+      const child = {
+        id: 'child',
+        userId: 'user-1',
+        name: 'Bocetos',
+        parentId: 'root',
+        deletedAt: null,
+      };
       prisma.folder.findUnique
         .mockResolvedValueOnce(child) // findOneOrFail
         .mockResolvedValueOnce({ _count: { files: 2, children: 0 } }) // _count
@@ -182,7 +194,13 @@ describe('FoldersService', () => {
     });
 
     it('moves a folder to the root when parentId is null', async () => {
-      const child = { id: 'child', userId: 'user-1', name: 'Bocetos', parentId: 'root' };
+      const child = {
+        id: 'child',
+        userId: 'user-1',
+        name: 'Bocetos',
+        parentId: 'root',
+        deletedAt: null,
+      };
       prisma.folder.findUnique.mockResolvedValue(child);
       prisma.folder.update.mockResolvedValue({ ...child, parentId: null });
 
@@ -204,7 +222,13 @@ describe('FoldersService', () => {
     // El ciclo es el riesgo real de las sub-carpetas: mover una carpeta dentro de su propia
     // descendencia deja un subárbol que ninguna consulta puede recorrer.
     it('rejects moving a folder into its own descendant', async () => {
-      const grandChild = { id: 'grandchild', userId: 'user-1', name: 'Tinta', parentId: 'child' };
+      const grandChild = {
+        id: 'grandchild',
+        userId: 'user-1',
+        name: 'Tinta',
+        parentId: 'child',
+        deletedAt: null,
+      };
       prisma.folder.findUnique
         .mockResolvedValueOnce(root) // findOneOrFail de la carpeta movida
         .mockResolvedValueOnce(grandChild) // findOneOrFail del nuevo padre
@@ -218,53 +242,138 @@ describe('FoldersService', () => {
   });
   // Fase 2: la cascada de carpeta → archivos se detiene si alguno está en una publicación
   // (`post_media` referencia con `Restrict`); Postgres aborta el borrado completo.
-  describe('remove', () => {
-    it('translates the foreign key violation into a 409', async () => {
+  describe('remove (papelera)', () => {
+    it('manda la carpeta y su subárbol a la papelera con un soft delete', async () => {
       prisma.folder.findUnique.mockResolvedValue(root);
-      prisma.folder.delete.mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('FK', { code: 'P2003', clientVersion: '5' }),
-      );
+      prisma.folder.findMany.mockResolvedValueOnce([{ id: 'child' }]).mockResolvedValueOnce([]);
+
+      await foldersService.remove('root', 'user-1');
+
+      expect(prisma.folder.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['root', 'child'] }, deletedAt: null },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(prisma.folder.delete).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('responde 409 si algún archivo del subárbol lo usa una publicación o nota', async () => {
+      prisma.folder.findUnique.mockResolvedValue(root);
+      prisma.fileAsset.count.mockResolvedValue(2);
 
       await expect(foldersService.remove('root', 'user-1')).rejects.toBeInstanceOf(
         ConflictException,
       );
+      expect(prisma.folder.updateMany).not.toHaveBeenCalled();
     });
 
-    it('deletes the folder when nothing blocks the cascade', async () => {
-      prisma.folder.findUnique.mockResolvedValue(root);
-
-      await foldersService.remove('root', 'user-1');
-
-      expect(prisma.folder.delete).toHaveBeenCalledWith({ where: { id: 'root' } });
+    it('una carpeta que ya está en la papelera no se puede borrar de nuevo (404)', async () => {
+      prisma.folder.findUnique.mockResolvedValue({ ...root, deletedAt: new Date() });
+      await expect(foldersService.remove('root', 'user-1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
+  });
 
-    // El evento es lo que permite a `files` limpiar S3: sin los ids del subárbol, recogidos
-    // ANTES del borrado, nadie podría saber qué prefijos barrer.
-    it('emits folder.deleted with the whole subtree, collected before deleting', async () => {
-      prisma.folder.findUnique.mockResolvedValue(root);
+  describe('restore', () => {
+    const stamp = new Date('2026-12-01T00:00:00Z');
+    const trashed = { ...root, deletedAt: stamp };
+
+    it('restaura solo lo que cayó en el mismo borrado', async () => {
+      prisma.folder.findUnique.mockResolvedValue(trashed);
       prisma.folder.findMany
-        .mockResolvedValueOnce([{ id: 'child' }])
-        .mockResolvedValueOnce([{ id: 'grandchild' }])
-        .mockResolvedValueOnce([]);
+        .mockResolvedValueOnce([{ id: 'child' }]) // collectSubtreeIds nivel 1
+        .mockResolvedValueOnce([]) // nivel 2
+        .mockResolvedValueOnce([{ id: 'root' }, { id: 'child' }]); // mismo deletedAt
 
-      await foldersService.remove('root', 'user-1');
+      await foldersService.restore('root', 'user-1');
 
-      expect(events.emit).toHaveBeenCalledWith('folder.deleted', {
-        userId: 'user-1',
-        folderIds: ['root', 'child', 'grandchild'],
+      expect(prisma.folder.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['root', 'child'] } },
+        data: { deletedAt: null },
       });
     });
 
-    it('does not emit when the delete was blocked', async () => {
-      prisma.folder.findUnique.mockResolvedValue(root);
+    it('agrega " (restaurada)" si el nombre ya lo ocupa una carpeta viva', async () => {
+      prisma.folder.findUnique.mockResolvedValue(trashed);
+      prisma.folder.findMany.mockResolvedValue([]);
+      prisma.folder.findFirst.mockResolvedValueOnce({ id: 'otra' }).mockResolvedValueOnce(null);
+
+      await foldersService.restore('root', 'user-1');
+
+      expect(prisma.folder.update).toHaveBeenCalledWith({
+        where: { id: 'root' },
+        data: { name: 'Fotos (restaurada)', parentId: null },
+      });
+    });
+
+    it('si la carpeta madre sigue en la papelera, vuelve a la raíz', async () => {
+      prisma.folder.findUnique
+        .mockResolvedValueOnce({ ...trashed, parentId: 'padre' })
+        .mockResolvedValueOnce({ deletedAt: stamp });
+      prisma.folder.findMany.mockResolvedValue([]);
+
+      await foldersService.restore('root', 'user-1');
+
+      expect(prisma.folder.update).toHaveBeenCalledWith({
+        where: { id: 'root' },
+        data: { name: 'Fotos', parentId: null },
+      });
+    });
+
+    it('404 si no está en la papelera y 403 si es de otra persona', async () => {
+      prisma.folder.findUnique.mockResolvedValueOnce(root);
+      await expect(foldersService.restore('root', 'user-1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      prisma.folder.findUnique.mockResolvedValueOnce({ ...trashed, userId: 'otra' });
+      await expect(foldersService.restore('root', 'user-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+  });
+
+  describe('purga', () => {
+    const trashed = { ...root, deletedAt: new Date('2026-10-01T00:00:00Z') };
+
+    it('purgeOwned borra la fila y emite folder.deleted con el subárbol', async () => {
+      prisma.folder.findUnique.mockResolvedValue(trashed);
+      prisma.folder.findMany.mockResolvedValueOnce([{ id: 'child' }]).mockResolvedValueOnce([]);
+
+      await foldersService.purgeOwned('root', 'user-1');
+
+      expect(prisma.folder.delete).toHaveBeenCalledWith({ where: { id: 'root' } });
+      expect(events.emit).toHaveBeenCalledWith('folder.deleted', {
+        userId: 'user-1',
+        folderIds: ['root', 'child'],
+      });
+    });
+
+    it('un archivo usado por una publicación frena la purga con 409 y sin evento', async () => {
+      prisma.folder.findUnique.mockResolvedValue(trashed);
       prisma.folder.delete.mockRejectedValueOnce(
         new Prisma.PrismaClientKnownRequestError('FK', { code: 'P2003', clientVersion: '5' }),
       );
-
-      await expect(foldersService.remove('root', 'user-1')).rejects.toBeInstanceOf(
+      await expect(foldersService.purgeOwned('root', 'user-1')).rejects.toBeInstanceOf(
         ConflictException,
       );
       expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('purgeExpired sigue con las demás aunque una falle y cuenta las borradas', async () => {
+      prisma.folder.findMany
+        .mockResolvedValueOnce([
+          { id: 'a', userId: 'user-1' },
+          { id: 'b', userId: 'user-1' },
+        ])
+        .mockResolvedValue([]);
+      prisma.folder.findUnique.mockResolvedValue({ id: 'x' });
+      prisma.folder.delete.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
+
+      const purged = await foldersService.purgeExpired(new Date());
+
+      expect(purged).toBe(1);
+      expect(prisma.folder.delete).toHaveBeenCalledTimes(2);
     });
   });
 });

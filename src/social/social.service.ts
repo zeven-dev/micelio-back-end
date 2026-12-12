@@ -252,13 +252,14 @@ export class SocialService {
     query: CursorPaginationDto,
   ): Promise<CursorPage<FollowingItemDto>> {
     const { rows, nextCursor } = await this.pageOfFollows({ followerId: userId }, query);
-    const views = await this.usersService.getPublicViewsByIds(
-      rows.map((row) => row.followedId),
-      userId,
-    );
+    const ids = rows.map((row) => row.followedId);
+    const [views, open] = await Promise.all([
+      this.usersService.getPublicViewsByIds(ids, userId),
+      this.usersService.filterOpenUserIds(ids),
+    ]);
     return {
       items: rows.flatMap((row) => {
-        const user = views.get(row.followedId);
+        const user = open.has(row.followedId) ? views.get(row.followedId) : undefined;
         return user ? [{ user, isFavorite: row.isFavorite, since: row.createdAt }] : [];
       }),
       nextCursor,
@@ -271,13 +272,14 @@ export class SocialService {
     query: CursorPaginationDto,
   ): Promise<CursorPage<FollowerItemDto>> {
     const { rows, nextCursor } = await this.pageOfFollows({ followedId: userId }, query);
-    const views = await this.usersService.getPublicViewsByIds(
-      rows.map((row) => row.followerId),
-      userId,
-    );
+    const ids = rows.map((row) => row.followerId);
+    const [views, open] = await Promise.all([
+      this.usersService.getPublicViewsByIds(ids, userId),
+      this.usersService.filterOpenUserIds(ids),
+    ]);
     return {
       items: rows.flatMap((row) => {
-        const user = views.get(row.followerId);
+        const user = open.has(row.followerId) ? views.get(row.followerId) : undefined;
         return user ? [{ user, since: row.createdAt }] : [];
       }),
       nextCursor,

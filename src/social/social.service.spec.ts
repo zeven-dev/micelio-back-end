@@ -24,6 +24,7 @@ describe('SocialService', () => {
   let users: {
     findByUsername: jest.Mock;
     getPublicViewsByIds: jest.Mock;
+    filterOpenUserIds: jest.Mock;
     canViewContentOf: jest.Mock;
   };
   let events: { emit: jest.Mock };
@@ -50,6 +51,7 @@ describe('SocialService', () => {
       getPublicViewsByIds: jest.fn(
         async (ids: string[]) => new Map(ids.map((id) => [id, { id, username: id }])),
       ),
+      filterOpenUserIds: jest.fn(async (ids: string[]) => new Set(ids)),
       canViewContentOf: jest.fn().mockResolvedValue(true),
     };
     events = { emit: jest.fn() };
@@ -193,6 +195,16 @@ describe('SocialService', () => {
   });
 
   describe('listados', () => {
+    it('no lista a quien cerró su cuenta', async () => {
+      users.filterOpenUserIds.mockResolvedValue(new Set(['abierta']));
+      prisma.follow.findMany.mockResolvedValue([
+        { id: 'f1', followedId: 'abierta', isFavorite: false, createdAt: new Date() },
+        { id: 'f2', followedId: 'cerrada', isFavorite: false, createdAt: new Date() },
+      ]);
+      const page = await service.listFollowing('me', {});
+      expect(page.items.map((i) => i.user.id)).toEqual(['abierta']);
+    });
+
     it('devuelve seguidos con su marca de favorito y pagina por cursor', async () => {
       const rows = [
         { id: 'f2', followedId: 'b', isFavorite: true, createdAt: new Date('2026-09-02') },
