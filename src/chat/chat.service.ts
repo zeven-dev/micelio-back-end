@@ -575,6 +575,23 @@ export class ChatService {
           ? { hiddenAt: null, hiddenReason: null }
           : { hiddenAt: new Date(), hiddenReason: reason },
     });
+    if (reason === null) return;
+    await this.publish(async () => {
+      const message = await this.prisma.message.findUnique({ where: { id: messageId } });
+      if (!message) return;
+      const conversation = await this.prisma.conversation.findUnique({
+        where: { id: message.conversationId },
+      });
+      if (!conversation) return;
+      for (const userId of [conversation.userAId, conversation.userBId]) {
+        this.realtime.emitToUser(userId, CHAT_EVENTS.MESSAGE_DELETED, {
+          conversationId: conversation.id,
+          messageId,
+          deletedAt: message.hiddenAt ?? new Date(),
+        });
+      }
+      await this.pushConversation(conversation, null, null);
+    });
   }
 
   private peerOf(conversation: Conversation, meId: string): string {

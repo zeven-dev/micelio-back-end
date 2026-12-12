@@ -30,11 +30,11 @@ export class ChatRealtimeService {
     conversationId: string,
     event: string,
     payload: unknown,
-    exceptSocketId?: string,
+    except?: string | string[],
   ): void {
     this.safely(() => {
       const room = this.namespace?.to(conversationRoom(conversationId));
-      (exceptSocketId ? room?.except(exceptSocketId) : room)?.emit(event, payload);
+      (except ? room?.except(except) : room)?.emit(event, payload);
     });
   }
 

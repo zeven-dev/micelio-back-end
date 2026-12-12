@@ -145,7 +145,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnModule
         conversationId,
         CHAT_EVENTS.TYPING,
         { conversationId, userId: socket.data.user.id, typing: body.typing },
-        socket.id,
+        [socket.id, userRoom(socket.data.user.id)],
       );
     }
     return { ok: true };
