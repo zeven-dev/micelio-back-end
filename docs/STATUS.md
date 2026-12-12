@@ -32,6 +32,7 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
   (límite conocido del home, ahora también de Explore/búsqueda). No existe "contenido oculto" ni
   privacidad por nota todavía: cuando lleguen (admin etapa 2, notas con audiencia) hay que
   sumarlos a `listRecent`/`findVisibleAuthorIds`.
+- **Límites conocidos (revisión Opus):** `searchUserIds` cuenta seguidores por fila antes del LIMIT (con `q` de 1–2 letras recorre casi todo); búsqueda de obra/notas distingue acentos.
 - **Necesito:** correr `prisma migrate deploy`; el usuario de BD debe poder `CREATE EXTENSION
   pg_trgm` (en RDS es posible con rds_superuser; si no, crear la extensión a mano antes).
 - **Sigue:** clientes (web y app) consumen el contrato; después Notificaciones y Chat.

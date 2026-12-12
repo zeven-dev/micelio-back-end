@@ -604,7 +604,10 @@ describe('UsersService', () => {
       const publicWhere = prisma.user.findMany.mock.calls[0][0].where;
       expect(publicWhere.isPublic).toBe(true);
       expect(publicWhere.emailVerifiedAt).toEqual({ not: null });
-      expect(JSON.stringify(publicWhere.OR)).not.toContain('BANNED');
+      expect(publicWhere.OR).toEqual([
+        { status: 'ACTIVE' },
+        { status: 'SUSPENDED', suspendedUntil: { lte: expect.any(Date) } },
+      ]);
     });
 
     it('mantiene searchText al cambiar el nombre y el username', async () => {

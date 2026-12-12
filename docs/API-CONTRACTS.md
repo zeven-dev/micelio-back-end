@@ -497,7 +497,7 @@ contraseña (a quien no la sabe no se le revela el estado). Tokens emitidos ante
 no traen `tv` y se leen como `0`: nadie queda deslogueado por el despliegue.
 
 ### Búsqueda — `GET /api/search?q=&type=&category=&cursor=&limit=`
-`type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs). *Implementado en la Fase 9: `users`, `posts` y `notes`; `market` llega con la Fase 8. `q` obligatoria de 1 a 60 caracteres, sin distinguir mayúsculas ni acentos; `#etiqueta` busca solo la etiqueta. Hasta la Fase 5 el orden de `posts`/`notes` es recencia (`createdAt` desc, `id` desc) y el de `users` es relevancia textual (exacto > prefijo > contiene) y luego `followersCount`; el cursor de `users` es de posición y el de las demás es keyset.*
+`type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs). *Implementado en la Fase 9: `users`, `posts` y `notes`; `market` llega con la Fase 8. `q` obligatoria de 1 a 60 caracteres, sin distinguir mayúsculas (y sin acentos en `users`; en `posts`/`notes` los acentos cuentan y `%`/`_` actúan como comodín); `#etiqueta` busca solo la etiqueta. Hasta la Fase 5 el orden de `posts`/`notes` es recencia (`createdAt` desc, `id` desc) y el de `users` es relevancia textual (exacto > prefijo > contiene) y luego `followersCount`; el cursor de `users` es de posición y el de las demás es keyset.*
 Respuesta: paginado estándar de `UserPublic` | `Post` | `MarketItem` según `type`.
 `category` solo aplica con `type=market`. Solo devuelve contenido que pasa la regla de
 visibilidad del viewer.
