@@ -551,7 +551,7 @@ describe('UsersService', () => {
       const result = await usersService.getPublicProfile('ada', 'viewer-1');
 
       expect(posts.countByAuthorIds).toHaveBeenCalledWith(['user-1'], 'MEDIA');
-      expect(posts.countByAuthorIds).toHaveBeenCalledWith(['user-1'], 'NOTE');
+      expect(posts.countByAuthorIds).toHaveBeenCalledWith(['user-1'], 'NOTE', 'viewer-1');
       expect(result.postsCount).toBe(7);
       expect(result.notesCount).toBe(2);
     });

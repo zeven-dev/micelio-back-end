@@ -2,6 +2,7 @@ import { forwardRef, Module } from '@nestjs/common';
 import { PostsModule } from '../posts/posts.module';
 import { SocialModule } from '../social/social.module';
 import { StorageModule } from '../storage/storage.module';
+import { AccountClosureService } from './account-closure.service';
 import { UsersController } from './users.controller';
 import { UserAccountsService } from './user-accounts.service';
 import { UsersService } from './users.service';
@@ -12,7 +13,7 @@ import { UsersService } from './users.service';
 @Module({
   imports: [StorageModule, forwardRef(() => SocialModule), forwardRef(() => PostsModule)],
   controllers: [UsersController],
-  providers: [UsersService, UserAccountsService],
-  exports: [UsersService, UserAccountsService],
+  providers: [UsersService, UserAccountsService, AccountClosureService],
+  exports: [UsersService, UserAccountsService, AccountClosureService],
 })
 export class UsersModule {}

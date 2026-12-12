@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UserResponseDto {
   @ApiProperty()
@@ -17,4 +17,11 @@ export class AuthResponseDto {
 
   @ApiProperty({ type: () => UserResponseDto })
   user: UserResponseDto;
+
+  @ApiPropertyOptional({
+    description:
+      'Solo en `login`: `true` si la cuenta estaba cerrada y este inicio de sesión la reactivó ' +
+      '(dentro del periodo de gracia).',
+  })
+  reactivated?: boolean;
 }

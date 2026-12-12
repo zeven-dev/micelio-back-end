@@ -453,6 +453,21 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Tiempo real (decisión 2026-12-12): polling corto, no WebSocket.** *Por qué:* el producto no tiene sockets todavía; un gateway exige adaptador, handshake JWT propio y sticky sessions/Redis para escalar, y el polling reutiliza los guards y el JWT sin riesgo. Los clientes piden la primera página de mensajes cada 4 s con la conversación abierta (primer plano), la lista cada 15 s y `unread-count` cada 30 s y al enfocar. `message.sent` se emite en cada envío: es el gancho para un gateway/push posterior sin cambiar endpoints.
 - **Privacidad:** acceso por participante (404 si no); lectura ajena solo por `/api/admin/chat/*` (rol ADMIN, auditada como `CHAT_VIEWED`).
 
+### Privacidad por nota (2026-12-12)
+- **Módulos:** `src/posts` (`PostAccessService`), `src/search`, `src/notifications`
+- **Qué:** una nota tiene `visibility` (`PUBLIC` | `FOLLOWERS` mutuos | `GROUP` con `PostAudience`). `PostAccessService.canViewPost` (un post) y `visibleWhere(viewerId?)` (fragmento `where` con papelera y cuentas cerradas excluidas) son **la única** regla; la usan detalle, perfil, notas del perfil, home, Explore, búsqueda, guardados, notificaciones (vía `findManyByIdsForViewer`), likes/guardar/comentar y el conteo `notesCount` (por viewer). Sin acceso a una nota → `404` (no revela que existe). Solo el autor recibe `audience`.
+- **Por qué:** el autor decide quién ve cada nota sin depender de la privacidad de toda la cuenta.
+
+### Papelera de 30 días (2026-12-12)
+- **Módulos:** `src/trash` (orquesta), `src/posts`, `src/folders`
+- **Qué:** `DELETE /api/posts/:id` y `DELETE /api/folders/:id` son soft delete (`deletedAt`). `GET /api/me/trash` lista; `POST /api/me/trash/{posts|folders}/:id/restore` restaura; `DELETE /api/me/trash/{posts|folders}/:id` borra para siempre. `TrashPurgeJob` (cron 03:00) purga lo vencido: publicaciones primero (borra sus archivos sueltos huérfanos), luego carpetas (hard delete + `folder.deleted` → limpieza S3 por prefijo). Una carpeta con archivos usados por posts (vivos o en papelera) no se puede borrar (`409`).
+- **Por qué:** decisión del dueño: borrar lo propio es recuperable 30 días.
+
+### Cierre de cuenta (2026-12-12)
+- **Módulos:** `src/auth`, `src/users` (`AccountClosureService`)
+- **Qué:** `POST /api/auth/close-account {password}` → `CLOSED`, sesiones cerradas, `scheduledDeletionAt` = hoy + `ACCOUNT_DELETION_GRACE_DAYS` (30). Peticiones con un token viejo/refresh → `403 ACCOUNT_CLOSED`. `POST /api/auth/login` dentro de la gracia reactiva y responde `reactivated: true`; vencida → `401`. Job diario (03:30) borra S3 + fila; `user.deleted` limpia avisos. Solo rol `USER`.
+- **Por qué:** decisión del dueño: cierre definitivo desde Configuración, borrado con fecha y no inmediato.
+
 ### Manejo transversal de peticiones
 - **Módulos:** `src/common`, `src/main.ts`
 - **Qué:** `TransformInterceptor` envuelve las respuestas, `HttpExceptionFilter` normaliza los

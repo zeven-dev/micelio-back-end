@@ -7,6 +7,7 @@ import {
   CommentUpdatedEvent,
   DOMAIN_EVENTS,
   PostDeletedEvent,
+  UserDeletedEvent,
   PostLikedEvent,
   PostUnlikedEvent,
   UserFollowedEvent,
@@ -128,6 +129,12 @@ export class NotificationsListener {
   @OnEvent(DOMAIN_EVENTS.POST_DELETED)
   onPostDeleted(event: PostDeletedEvent): Promise<void> {
     return this.safe('post.deleted', () => this.notifications.removeByPost(event.postId));
+  }
+
+  /** Una cuenta se borró definitivamente: sus avisos (propios y los que causó) no tienen FK. */
+  @OnEvent(DOMAIN_EVENTS.USER_DELETED)
+  onUserDeleted(event: UserDeletedEvent): Promise<void> {
+    return this.safe('user.deleted', () => this.notifications.removeByUser(event.userId));
   }
 
   private async safe(eventName: string, handler: () => Promise<void>): Promise<void> {

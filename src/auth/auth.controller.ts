@@ -13,6 +13,7 @@ import { OkResponseDto } from './dto/ok-response.dto';
 import { RegisterResponseDto } from './dto/register-response.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
+import { CloseAccountDto, CloseAccountResponseDto } from './dto/close-account.dto';
 import { LoginDto } from './dto/login.dto';
 import { LogoutResponseDto } from './dto/logout-response.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -102,6 +103,23 @@ export class AuthController {
     const { refreshToken, ...result } = await this.authService.changePassword(user.id, dto);
     res.cookie('refresh_token', refreshToken, this.authService.getRefreshCookieOptions());
     return this.withMobileRefreshToken(result, refreshToken, clientType);
+  }
+
+  /** Cierra la cuenta (ver `AccountClosureService`). El cliente debe borrar su sesión local. */
+  @Roles(...ALL_ROLES)
+  @Throttle(CODE_THROTTLE)
+  @HttpCode(200)
+  @ApiOkResponse({ type: CloseAccountResponseDto })
+  @Post('close-account')
+  async closeAccount(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CloseAccountDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CloseAccountResponseDto> {
+    const result = await this.authService.closeAccount(user.id, dto);
+    // Solo tras cerrar de verdad (una contraseña mala no cuesta la sesión).
+    res.clearCookie('refresh_token', { path: '/api/auth' });
+    return result;
   }
 
   @Public()

@@ -496,6 +496,12 @@ responde `403` con `code` `ACCOUNT_SUSPENDED`/`ACCOUNT_BANNED` **después** de v
 contraseña (a quien no la sabe no se le revela el estado). Tokens emitidos antes de este cambio
 no traen `tv` y se leen como `0`: nadie queda deslogueado por el despliegue.
 
+### Cierre del flujo de usuario (2026-12-12)
+- **Notas — privacidad:** `POST /api/posts/notes` y `PATCH /api/posts/notes/:id` aceptan `visibility` (`PUBLIC` | `FOLLOWERS` | `GROUP`) y `audienceUserIds` (obligatorio ≥1 con `GROUP`, prohibido con otra; deben ser follows mutuos del autor; ≤ 50). En PATCH: pasar a `GROUP` exige `audienceUserIds`; seguir en `GROUP` sin mandarlo conserva la audiencia; salir de `GROUP` la limpia. La respuesta de una nota trae `visibility`; **solo al autor** y en `GROUP`, `audience: UserPublic[]`. Sin acceso a una nota: `404`.
+- **`fileAssetId`:** `PostImageResponseDto` (portada y `blocks[].image`) y `PostMediaResponseDto` (`media[]`) incluyen `fileAssetId`: se reenvía tal cual al editar.
+- **Papelera:** `GET /api/me/trash` → `{ items: [{ type: POST|NOTE|FOLDER, id, title, thumbnailUrl, deletedAt, purgeAt }], retentionDays }`; `POST /api/me/trash/posts/:id/restore` y `…/folders/:id/restore` → `204`; `DELETE /api/me/trash/posts/:id` y `…/folders/:id` (definitivo) → `204`. `DELETE /api/posts/:id` y `DELETE /api/folders/:id` ahora mandan a la papelera; borrar una carpeta con archivos usados en publicaciones (o en la papelera) → `409`.
+- **Cierre de cuenta:** `POST /api/auth/close-account {password}` → `{ scheduledDeletionAt }`. Login reactivando: `AuthResponse.reactivated: true`. Nuevo `code` `ACCOUNT_CLOSED` (`403`, `details.scheduledDeletionAt`). Una cuenta cerrada: perfil `404`, fuera de búsqueda/feed/listas.
+
 ### Búsqueda — `GET /api/search?q=&type=&category=&cursor=&limit=`
 `type` ∈ {`users`,`posts`,`notes`,`market`} (obligatorio, una a la vez — los clientes usan tabs). *Implementado en la Fase 9: `users`, `posts` y `notes`; `market` llega con la Fase 8. `q` obligatoria de 1 a 60 caracteres, sin distinguir mayúsculas (y sin acentos en `users`; en `posts`/`notes` los acentos cuentan y `%`/`_` actúan como comodín); `#etiqueta` busca solo la etiqueta. Hasta la Fase 5 el orden de `posts`/`notes` es recencia (`createdAt` desc, `id` desc) y el de `users` es relevancia textual (exacto > prefijo > contiene) y luego `followersCount`; el cursor de `users` es de posición y el de las demás es keyset.*
 Respuesta: paginado estándar de `UserPublic` | `Post` | `MarketItem` según `type`.
@@ -628,6 +634,7 @@ Con `q` presente, después de filtrar por visibilidad:
 
 | Fecha | Cambio | Motivo |
 | --- | --- | --- |
+| 2026-12-12 | Notas con `visibility`/`audience`, `fileAssetId` en imágenes, papelera (`/api/me/trash`), `POST /api/auth/close-account`, `reactivated`, `ACCOUNT_CLOSED` | Cierre del flujo del usuario normal |
 | 2026-08-31 | Documento creado: convenciones, formas de recursos, contratos finos y algoritmo del feed | Eliminar ambigüedad para los agentes de las Fases 2–8 |
 | 2026-08-31 | Etiquetas en Post; afinidad usuario→usuario y usuario→etiqueta con pesos y decaimiento; feed v2; `GET /api/explore`; orden de búsqueda | Decisión del dueño: ranking personalizado del home y la búsqueda |
 | 2026-09-01 | Fase 2: sección "Publicaciones — Fase 2" con el CRUD de `posts` y el listado por perfil (formas que el documento no fijaba); `width`/`height` de `Post.media` documentados como `number \| null` declarados por el cliente | Implementación de la Fase 2: el contrato definía la forma de `Post` pero no cómo se crea, edita, lista ni borra |

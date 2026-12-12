@@ -3,6 +3,7 @@ import { FilesModule } from '../files/files.module';
 import { SocialModule } from '../social/social.module';
 import { StorageModule } from '../storage/storage.module';
 import { UsersModule } from '../users/users.module';
+import { PostAccessService } from './post-access.service';
 import { PostInteractionsController } from './post-interactions.controller';
 import { PostInteractionsService } from './post-interactions.service';
 import { PostsController } from './posts.controller';
@@ -24,7 +25,7 @@ import { PostsService } from './posts.service';
 @Module({
   imports: [forwardRef(() => UsersModule), SocialModule, FilesModule, StorageModule],
   controllers: [PostsController, PostInteractionsController],
-  providers: [PostsService, PostInteractionsService],
-  exports: [PostsService, PostInteractionsService],
+  providers: [PostsService, PostInteractionsService, PostAccessService],
+  exports: [PostsService, PostInteractionsService, PostAccessService],
 })
 export class PostsModule {}

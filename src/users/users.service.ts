@@ -466,7 +466,8 @@ export class UsersService {
    */
   async getPublicProfile(username: string, viewerId?: string): Promise<UserPublicView> {
     const user = await this.findByUsername(username);
-    if (!user) {
+    // Una cuenta cerrada por su dueño está oculta de inmediato: igual que si no existiera.
+    if (!user || user.status === AccountStatus.CLOSED) {
       throw new NotFoundException('Usuario no encontrado');
     }
     return this.buildView(user, viewerId);
@@ -483,9 +484,10 @@ export class UsersService {
     }
     const owner = await this.prisma.user.findUnique({
       where: { id: ownerId },
-      select: { id: true, isPublic: true },
+      select: { id: true, isPublic: true, status: true },
     });
-    if (!owner) return false;
+    // Cuenta cerrada por su dueño: su contenido no se ve en ninguna superficie.
+    if (!owner || owner.status === AccountStatus.CLOSED) return false;
     return this.socialService.canView(owner, viewerId);
   }
 
@@ -500,11 +502,22 @@ export class UsersService {
     return new Set(rows.map((row) => row.id));
   }
 
+  /** De estos ids, los que no son una cuenta cerrada por su dueño (las listas sociales los ocultan). */
+  async filterOpenUserIds(ids: string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: unique }, status: { not: AccountStatus.CLOSED } },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
+  }
+
   /** De un conjunto de usuarios, cuáles son públicos. Lo usa el home feed para su stream S. */
   async filterPublicIds(ids: string[]): Promise<string[]> {
     if (ids.length === 0) return [];
     const users = await this.prisma.user.findMany({
-      where: { id: { in: ids }, isPublic: true },
+      where: { id: { in: ids }, isPublic: true, status: { not: AccountStatus.CLOSED } },
       select: { id: true },
     });
     return users.map((user) => user.id);
@@ -606,7 +619,7 @@ export class UsersService {
     const [graph, postCounts, noteCounts, verified] = await Promise.all([
       this.socialService.getGraphInfoFor(userIds, viewerId),
       this.postsService.countByAuthorIds(userIds, PostKind.MEDIA),
-      this.postsService.countByAuthorIds(userIds, PostKind.NOTE),
+      this.postsService.countByAuthorIds(userIds, PostKind.NOTE, viewerId),
       this.accounts.verifiedUserIds(userIds),
     ]);
     const views = await Promise.all(
@@ -649,7 +662,7 @@ export class UsersService {
           .then((m) => m.get(user.id) ?? 0),
       notesCount ??
         this.postsService
-          .countByAuthorIds([user.id], PostKind.NOTE)
+          .countByAuthorIds([user.id], PostKind.NOTE, viewerId)
           .then((m) => m.get(user.id) ?? 0),
       isVerified ?? this.accounts.verifiedUserIds([user.id]).then((set) => set.has(user.id)),
     ]);

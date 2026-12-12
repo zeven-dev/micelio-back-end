@@ -30,6 +30,7 @@ import { CreateCommentDto } from './dto/create-comment.dto';
 import { LikeListItemDto, LikeListResponseDto, LikeStateDto } from './dto/like-response.dto';
 import { SaveStateDto } from './dto/save-response.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
+import { PostAccessRef, PostAccessService } from './post-access.service';
 
 /** Lo mínimo del post que hace falta para validar visibilidad y armar los eventos. */
 interface PostRef {
@@ -83,14 +84,16 @@ export class PostInteractionsService {
     // publicaciones): ver la nota de `PostsModule` y la desviación 5 de `ARCHITECTURE.md`.
     @Inject(forwardRef(() => UsersService)) private readonly usersService: UsersService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly access: PostAccessService,
   ) {}
 
-  private async requirePost(postId: string): Promise<PostRef> {
+  /** Una publicación en la papelera no existe para las interacciones (`404`). */
+  private async requirePost(postId: string): Promise<PostRef & PostAccessRef> {
     const post = await this.prisma.post.findUnique({
       where: { id: postId },
-      select: { id: true, authorId: true, tags: true },
+      select: { id: true, authorId: true, tags: true, visibility: true, deletedAt: true },
     });
-    if (!post) {
+    if (!post || post.deletedAt !== null) {
       throw new NotFoundException('Publicación no encontrada');
     }
     return post;
@@ -100,6 +103,11 @@ export class PostInteractionsService {
     const post = await this.requirePost(postId);
     if (!(await this.usersService.canViewContentOf(post.authorId, viewerId))) {
       throw new ForbiddenException('Este perfil es privado');
+    }
+    // Privacidad de la nota (mismo camino que `PostsService.findOne`): sin acceso, como si no
+    // existiera.
+    if (!(await this.access.canViewPost(post, viewerId))) {
+      throw new NotFoundException('Publicación no encontrada');
     }
     return post;
   }

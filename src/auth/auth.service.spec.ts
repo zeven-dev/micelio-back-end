@@ -12,6 +12,7 @@ import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
 import { UserAccountsService } from '../users/user-accounts.service';
 import { EmailCodesService } from './email-codes.service';
+import { AccountClosureService } from '../users/account-closure.service';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -19,6 +20,7 @@ describe('AuthService', () => {
   let jwtService: jest.Mocked<JwtService>;
   let emailCodes: jest.Mocked<EmailCodesService>;
   let accounts: jest.Mocked<UserAccountsService>;
+  let closure: jest.Mocked<AccountClosureService>;
 
   const configValues: Record<string, unknown> = {
     'jwt.accessSecret': 'access-secret',
@@ -56,7 +58,23 @@ describe('AuthService', () => {
       get: jest.fn((key: string) => configValues[key]),
     } as unknown as ConfigService;
 
-    authService = new AuthService(usersService, jwtService, configService, emailCodes, accounts);
+    closure = {
+      close: jest.fn().mockResolvedValue(new Date('2027-01-11T00:00:00.000Z')),
+      reactivate: jest.fn().mockResolvedValue(undefined),
+      isWithinGrace: jest.fn(
+        (u: { deletionScheduledAt: Date | null }) =>
+          u.deletionScheduledAt !== null && u.deletionScheduledAt.getTime() > Date.now(),
+      ),
+    } as unknown as jest.Mocked<AccountClosureService>;
+
+    authService = new AuthService(
+      usersService,
+      jwtService,
+      configService,
+      emailCodes,
+      accounts,
+      closure,
+    );
   });
 
   const validRegisterDto = {
@@ -483,6 +501,83 @@ describe('AuthService', () => {
         expect.anything(),
       );
       expect(result.accessToken).toBe('signed-token');
+    });
+  });
+
+  describe('cierre de cuenta', () => {
+    const base = {
+      id: '1',
+      email: 'user@example.com',
+      name: null,
+      role: 'USER',
+      tokenVersion: 0,
+      emailVerifiedAt: new Date(),
+      suspendedUntil: null,
+      statusReason: null,
+    };
+
+    it('closeAccount exige la contraseña correcta y programa el borrado', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findById.mockResolvedValue({ ...base, passwordHash } as any);
+
+      await expect(
+        authService.closeAccount('1', { password: 'mala-contraseña' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(closure.close).not.toHaveBeenCalled();
+
+      await expect(
+        authService.closeAccount('1', { password: 'correct-password' }),
+      ).resolves.toEqual({ scheduledDeletionAt: '2027-01-11T00:00:00.000Z' });
+      expect(closure.close).toHaveBeenCalledWith('1');
+    });
+
+    it('login dentro de la gracia reactiva la cuenta y lo avisa', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findByEmail.mockResolvedValue({
+        ...base,
+        passwordHash,
+        status: 'CLOSED',
+        deletionScheduledAt: new Date(Date.now() + 86_400_000),
+      } as any);
+      jwtService.signAsync.mockResolvedValue('token');
+
+      const result = await authService.login({
+        email: 'user@example.com',
+        password: 'correct-password',
+      });
+
+      expect(closure.reactivate).toHaveBeenCalledWith('1');
+      expect(result.reactivated).toBe(true);
+    });
+
+    it('login con la gracia vencida es como si la cuenta no existiera', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findByEmail.mockResolvedValue({
+        ...base,
+        passwordHash,
+        status: 'CLOSED',
+        deletionScheduledAt: new Date(Date.now() - 1000),
+      } as any);
+
+      await expect(
+        authService.login({ email: 'user@example.com', password: 'correct-password' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(closure.reactivate).not.toHaveBeenCalled();
+    });
+
+    it('login con contraseña mala no reactiva ni revela el estado', async () => {
+      const passwordHash = await bcrypt.hash('correct-password', 4);
+      usersService.findByEmail.mockResolvedValue({
+        ...base,
+        passwordHash,
+        status: 'CLOSED',
+        deletionScheduledAt: new Date(Date.now() + 86_400_000),
+      } as any);
+
+      await expect(
+        authService.login({ email: 'user@example.com', password: 'otra' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(closure.reactivate).not.toHaveBeenCalled();
     });
   });
 });

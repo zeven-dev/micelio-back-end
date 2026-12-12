@@ -38,6 +38,9 @@ enum AccountStatus {
   ACTIVE
   SUSPENDED
   BANNED
+  /// Cierre definitivo pedido por el propio usuario: oculta de inmediato; se puede reactivar
+  /// iniciando sesión hasta `deletionScheduledAt`, y después un job borra datos y archivos.
+  CLOSED
 }
 
 /// Origen de un verificado: la suscripción de pago (cuando existan pagos) o un regalo del admin.
@@ -79,6 +82,14 @@ enum PostBlockType {
   HEADING
   QUOTE
   IMAGE
+}
+
+/// Quién puede ver una nota (solo aplica a `NOTE`; las publicaciones `MEDIA` son siempre `PUBLIC`).
+/// `FOLLOWERS` = follow mutuo con el autor; `GROUP` = las personas de `PostAudience`.
+enum PostVisibility {
+  PUBLIC
+  FOLLOWERS
+  GROUP
 }
 
 /// Para qué sirve un código de un solo uso enviado por correo.
@@ -128,6 +139,8 @@ model User {
   /// cambio de contraseña). Va en el JWT como `tv` y se compara en cada petición.
   tokenVersion           Int           @default(0)
   lastSeenAt             DateTime?
+  /// Fecha del borrado definitivo de una cuenta `CLOSED` (cierre pedido por el usuario).
+  deletionScheduledAt    DateTime?
 
   /// Texto de búsqueda (Fase 9): `username` + `name` en minúsculas y sin acentos, mantenido por
   /// `UsersService` (`buildUserSearchText`). Lo consulta `GET /api/search?type=users` con
@@ -148,11 +161,13 @@ model User {
   conversationsAsB     Conversation[]            @relation("ConversationUserB")
   conversationParts    ConversationParticipant[]
   messagesSent         Message[]
+  postAudiences        PostAudience[]
 
   verifications        Verification[] @relation("VerificationUser")
   verificationsGranted Verification[] @relation("VerificationGrantedBy")
 
   @@index([status])
+  @@index([status, deletionScheduledAt])
   @@index([requestedAccountType])
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_searchText_trgm_idx")
   @@map("users")
@@ -219,17 +234,19 @@ model Folder {
   parentId  String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Papelera (30 días): al borrar una carpeta, ella y todo su subárbol quedan con el **mismo**
+  /// `deletedAt`; restaurar devuelve solo lo que tenga ese instante. Un job purga pasado el plazo.
+  deletedAt DateTime?
 
   user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   parent   Folder?     @relation("FolderChildren", fields: [parentId], references: [id], onDelete: Cascade)
   children Folder[]    @relation("FolderChildren")
   files    FileAsset[]
 
-  // Unicidad del nombre entre hermanos. En Postgres los NULL son distintos entre sí, así que
-  // este índice NO cubre las carpetas raíz (`parentId IS NULL`): para esas, la migración crea
-  // el índice parcial `folders_userId_name_root_key`. `FoldersService` valida antes en ambos
-  // casos para responder 409 en vez de un error crudo de Prisma.
-  @@unique([userId, parentId, name])
+  // Unicidad del nombre entre hermanas **vivas** (`deletedAt IS NULL`): la garantizan dos
+  // índices únicos parciales creados en la migración (`folders_userId_parentId_name_live_key`
+  // para hijas y `folders_userId_name_root_live_key` para raíces). Prisma no modela índices
+  // parciales, por eso no hay `@@unique` aquí. `FoldersService` valida antes y responde 409.
   @@index([userId])
   @@index([userId, parentId])
   @@map("folders")
@@ -280,6 +297,10 @@ model Post {
   // Título de una nota (obligatorio a nivel de DTO cuando `kind = NOTE`); siempre nulo en `MEDIA`.
   title            String?
   coverFileAssetId String?
+  /// Quién puede ver la nota (ver `PostVisibility`). Siempre `PUBLIC` en `MEDIA`.
+  visibility       PostVisibility @default(PUBLIC)
+  /// Papelera (30 días): no nulo = borrada; solo la ve su autor en la papelera. Un job purga.
+  deletedAt        DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -292,14 +313,33 @@ model Post {
   likes          Like[]
   savedBy        SavedPost[]
   comments       Comment[]
+  audience       PostAudience[]
 
   // El feed propio se lee siempre por autor y en el orden que él curó (`position` asc).
   @@index([authorId, position])
   // Notas de un autor, más recientes primero (`GET /api/users/:username/notes`).
   @@index([authorId, kind, createdAt])
+  // Papelera: lo borrado de un autor y lo vencido para el job de purga.
+  @@index([authorId, deletedAt])
+  @@index([deletedAt])
   // Búsqueda por etiquetas (Fase 9) y afinidad por temas (Fase 5) sobre el arreglo `tags`.
   @@index([tags(ops: ArrayOps)], type: Gin)
   @@map("posts")
+}
+
+/// Audiencia de una nota con `visibility: GROUP`: las personas que el autor eligió (sus follows
+/// mutuos al guardar). Sin filas para el resto de visibilidades.
+model PostAudience {
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([postId, userId])
+  @@index([userId])
+  @@map("post_audiences")
 }
 
 /// Fase 4.6: un bloque del cuerpo de una nota, en el orden de lectura (`position`, 0-based).

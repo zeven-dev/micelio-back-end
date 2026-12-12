@@ -222,7 +222,8 @@ export class FilesService {
    */
   async findOwnedByUser(ids: string[], userId: string): Promise<LibraryAssetRef[]> {
     const files = await this.prisma.fileAsset.findMany({
-      where: { id: { in: ids } },
+      // Un archivo de una carpeta en la papelera ya no se puede usar en publicaciones nuevas.
+      where: { id: { in: ids }, OR: [{ folderId: null }, { folder: { deletedAt: null } }] },
       select: { id: true, type: true, key: true, width: true, height: true, ownerId: true },
     });
     if (files.length !== new Set(ids).size) {

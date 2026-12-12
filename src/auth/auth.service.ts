@@ -7,11 +7,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { EmailCodePurpose, Prisma, Role } from '@prisma/client';
+import { AccountStatus, EmailCodePurpose, Prisma, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { UserAccountsService } from '../users/user-accounts.service';
 import { CreateUserData, UsersService } from '../users/users.service';
+import { AccountClosureService } from '../users/account-closure.service';
 import { AuthResponseDto } from './dto/auth-response.dto';
+import { CloseAccountDto, CloseAccountResponseDto } from './dto/close-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { RegisterResponseDto } from './dto/register-response.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -40,6 +42,7 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly emailCodes: EmailCodesService,
     private readonly accounts: UserAccountsService,
+    private readonly closure: AccountClosureService,
   ) {}
 
   /**
@@ -99,7 +102,7 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto & { refreshToken: string }> {
-    const user = await this.usersService.findByEmail(dto.email);
+    let user = await this.usersService.findByEmail(dto.email);
     if (!user) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
@@ -108,7 +111,18 @@ export class AuthService {
     if (!passwordMatches) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
-    // Después de la contraseña (no revelar el estado a quien no la sabe) y antes de emitir tokens.
+    // Cuenta cerrada por su dueño: dentro de la gracia, iniciar sesión la reactiva; vencida (el
+    // job aún no la borró), ya no existe. Después de la contraseña, para no revelar el estado.
+    let reactivated = false;
+    if (user.status === AccountStatus.CLOSED) {
+      if (!this.closure.isWithinGrace(user)) {
+        throw new UnauthorizedException('Credenciales inválidas');
+      }
+      await this.closure.reactivate(user.id);
+      user = { ...user, status: AccountStatus.ACTIVE, deletionScheduledAt: null };
+      reactivated = true;
+    }
+    // Antes de emitir tokens: suspendida o baneada no entra.
     assertAccountUsable(user);
 
     // Correo sin confirmar: se reenvía un código, respetando la espera entre envíos, para que el cliente pase directo
@@ -121,7 +135,24 @@ export class AuthService {
       });
     }
 
-    return this.buildAuthResponse(user);
+    const auth = await this.buildAuthResponse(user);
+    return reactivated ? { ...auth, reactivated: true } : auth;
+  }
+
+  /**
+   * Cierre definitivo de la cuenta (Configuración): exige la contraseña, oculta la cuenta de
+   * inmediato, cierra todas sus sesiones y programa el borrado definitivo tras la gracia.
+   */
+  async closeAccount(userId: string, dto: CloseAccountDto): Promise<CloseAccountResponseDto> {
+    const user = await this.usersService.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException();
+    }
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
+      throw new BadRequestException('La contraseña no es correcta');
+    }
+    const scheduledAt = await this.closure.close(user.id);
+    return { scheduledDeletionAt: scheduledAt.toISOString() };
   }
 
   /** Confirma el correo con el código y, como el registro no inicia sesión, la inicia aquí. */

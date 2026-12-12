@@ -465,10 +465,18 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 
 ---
 
+## Cierre del flujo de usuario (2026-12-12) — **implementado**
+
+- **`Post.visibility`** (`PUBLIC` default | `FOLLOWERS` | `GROUP`): quién puede ver una **nota**. `FOLLOWERS` = follow mutuo con el autor; `GROUP` = las filas de **`PostAudience`** `(postId, userId)` (follows mutuos del autor al guardar, ≤ 50, cascada con post y usuario). Las publicaciones `MEDIA` son siempre `PUBLIC`. Se suma a la regla de cuenta (perfil privado = mutuo). Por qué en `Post` y no aparte: se filtra en cada consulta de contenido.
+- **`Post.deletedAt`** / **`Folder.deletedAt`**: papelera. No nulo = borrado (soft delete); una carpeta lleva a todo su subárbol con **el mismo instante** (restaurar devuelve solo lo que tenga ese instante; lo que ya estaba en la papelera conserva su propio plazo). Un job purga pasados `TRASH_RETENTION_DAYS` (30). Los archivos de una carpeta en papelera quedan inalcanzables (`findOwnedByUser` ignora carpetas en papelera). Nombres de carpeta: único entre **vivas** con índices parciales (`folders_userId_parentId_name_live_key`, `folders_userId_name_root_live_key`); no hay `@@unique` en el schema (Prisma no modela parciales). Comentarios y archivos sueltos de biblioteca **no** pasan por papelera.
+- **`AccountStatus.CLOSED`** + **`User.deletionScheduledAt`**: cierre pedido por el usuario. Oculta de inmediato; iniciar sesión antes de la fecha reactiva (vuelve a `ACTIVE`, fecha nula); el job diario borra archivos S3 `users/{id}/` y la fila (cascada) y emite `user.deleted`. Correo/username/cédula siguen reservados durante la gracia.
+- Sin migración de datos: las filas existentes quedan `PUBLIC` y sin `deletedAt`; `fileAssetId` de imágenes de nota ya existía en las columnas y solo se expone en la API.
+
 ## Registro de cambios del modelo
 
 | Fecha | Cambio | Motivo |
 | --- | --- | --- |
+| 2026-12-12 | Cierre del flujo de usuario: `PostVisibility` + `Post.visibility`/`deletedAt`, `PostAudience`, `Folder.deletedAt` (únicos de nombre pasan a índices parciales `WHERE deletedAt IS NULL`), `AccountStatus.CLOSED` + `User.deletionScheduledAt` (migración `flow_privacy_trash_closure`) | Privacidad por nota, papelera de 30 días y cierre de cuenta con gracia |
 | 2026-12-12 | Chat v1: `Conversation`, `ConversationParticipant`, `Message`, enum `ConversationStatus`, `AdminAuditAction.CHAT_VIEWED` (migración `add_chat`) | Fase 6, mensajes directos |
 | 2026-08-31 | Documento creado con el modelo actual (User, Folder, FileAsset) y el objetivo | Punto de partida de la documentación del proyecto |
 | 2026-08-31 | Modelo objetivo ampliado: `isPublic` (privado por defecto), `Follow` con favoritos, ajustes de feed (layout/columnas/espaciado), likes con lista visible al dueño, `Notification` sin FKs (extraíble), fases renumeradas | Decisiones del dueño del producto (ver `PRODUCT.md`) |

@@ -8,11 +8,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SocialService } from '../social/social.service';
 import { StorageService } from '../storage/storage.service';
 import { UserPublicView, UsersService } from '../users/users.service';
+import { PostAccessService } from './post-access.service';
 import { PostInteractionsService } from './post-interactions.service';
 import { PostsService } from './posts.service';
 
 const AUTHOR_ID = 'author-1';
 const VIEWER_ID = 'viewer-1';
+/** Lo que devuelve `PostAccessService.visibleWhere`: lo no borrado y visible para el viewer. */
+const VISIBLE = { deletedAt: null, OR: [{ visibility: 'PUBLIC' }] };
 
 const authorView: UserPublicView = {
   id: AUTHOR_ID,
@@ -41,6 +44,8 @@ function postRow(overrides: Partial<Record<string, unknown>> = {}) {
     position: 0,
     title: null,
     coverFileAssetId: null,
+    visibility: 'PUBLIC',
+    deletedAt: null,
     createdAt: new Date('2026-09-01T10:00:00.000Z'),
     updatedAt: new Date('2026-09-01T10:00:00.000Z'),
     media: [
@@ -61,6 +66,8 @@ function noteRow(overrides: Partial<Record<string, unknown>> = {}) {
     position: 0,
     title: 'Sobre el proceso',
     coverFileAssetId: null,
+    visibility: 'PUBLIC',
+    deletedAt: null,
     createdAt: new Date('2026-09-01T10:00:00.000Z'),
     updatedAt: new Date('2026-09-01T10:00:00.000Z'),
     media: [],
@@ -89,9 +96,11 @@ describe('PostsService', () => {
       update: jest.Mock;
       updateMany: jest.Mock;
       delete: jest.Mock;
+      groupBy: jest.Mock;
     };
     postMedia: { deleteMany: jest.Mock };
     postBlock: { deleteMany: jest.Mock };
+    postAudience: { deleteMany: jest.Mock; findMany: jest.Mock };
     savedPost: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -102,7 +111,9 @@ describe('PostsService', () => {
     filterPublicIds: jest.Mock;
     findPublicUserIds: jest.Mock;
     findVisibleAuthorIds: jest.Mock;
+    filterActiveUserIds: jest.Mock;
   };
+  let access: { visibleWhere: jest.Mock; canViewPost: jest.Mock; assertAudience: jest.Mock };
   let social: {
     getFollowedIds: jest.Mock;
     getFavoriteIds: jest.Mock;
@@ -122,9 +133,14 @@ describe('PostsService', () => {
         update: jest.fn().mockImplementation(async () => postRow()),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
         delete: jest.fn().mockResolvedValue(undefined),
+        groupBy: jest.fn().mockResolvedValue([]),
       },
       postMedia: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       postBlock: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      postAudience: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       savedPost: { findMany: jest.fn().mockResolvedValue([]) },
       // Soporta las dos formas que usa el servicio: callback (crear/editar) y arreglo (reorder).
       $transaction: jest.fn(async (arg: unknown) =>
@@ -140,6 +156,12 @@ describe('PostsService', () => {
       filterPublicIds: jest.fn().mockResolvedValue([]),
       findPublicUserIds: jest.fn().mockResolvedValue([]),
       findVisibleAuthorIds: jest.fn().mockResolvedValue([]),
+      filterActiveUserIds: jest.fn(async (ids: string[]) => new Set(ids)),
+    };
+    access = {
+      visibleWhere: jest.fn().mockResolvedValue(VISIBLE),
+      canViewPost: jest.fn().mockResolvedValue(true),
+      assertAudience: jest.fn(async (_author: string, ids: string[]) => [...new Set(ids)]),
     };
     social = {
       getFollowedIds: jest.fn().mockResolvedValue([]),
@@ -189,6 +211,7 @@ describe('PostsService', () => {
       users as unknown as UsersService,
       social as unknown as SocialService,
       interactions as unknown as PostInteractionsService,
+      access as unknown as PostAccessService,
       files as unknown as FilesService,
       { get: jest.fn(() => 300) } as unknown as ConfigService,
       storage,
@@ -470,7 +493,9 @@ describe('PostsService', () => {
         service.reorder(AUTHOR_ID, { orderedIds: ['post-1', 'note-1'] }),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { authorId: AUTHOR_ID, kind: 'MEDIA' } }),
+        expect.objectContaining({
+          where: { authorId: AUTHOR_ID, kind: 'MEDIA', deletedAt: null },
+        }),
       );
     });
   });
@@ -511,12 +536,22 @@ describe('PostsService', () => {
       await expect(service.remove('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(ForbiddenException);
     });
 
-    it('borra la publicación propia', async () => {
+    it('manda la publicación propia a la papelera: soft delete, avisos limpios y archivos intactos', async () => {
       prisma.post.findUnique.mockResolvedValue(postRow());
       await service.remove('post-1', AUTHOR_ID);
-      expect(prisma.post.delete).toHaveBeenCalledWith({ where: { id: 'post-1' } });
-      // Los archivos sueltos (subidos al publicar) se van con la publicación.
-      expect(files.removeUnusedLoose).toHaveBeenCalledWith(['file-1'], AUTHOR_ID);
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'post-1' },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(prisma.post.delete).not.toHaveBeenCalled();
+      expect(events.emit).toHaveBeenCalledWith(DOMAIN_EVENTS.POST_DELETED, { postId: 'post-1' });
+      // Los archivos sueltos solo se borran en la purga, para poder restaurar.
+      expect(files.removeUnusedLoose).not.toHaveBeenCalled();
+    });
+
+    it('404 al borrar o editar algo que ya está en la papelera', async () => {
+      prisma.post.findUnique.mockResolvedValue(postRow({ deletedAt: new Date() }));
+      await expect(service.remove('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(NotFoundException);
     });
 
     // Fase 4.6: el cuerpo de una nota es otro; `PATCH /api/posts/notes/:id` es su endpoint.
@@ -733,7 +768,9 @@ describe('PostsService', () => {
       // El privado no aporta: solo se consultan las publicaciones del propio viewer.
       expect(prisma.post.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+        expect.objectContaining({
+          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] } }),
+        }),
       );
     });
 
@@ -746,7 +783,9 @@ describe('PostsService', () => {
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
       expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+        expect.objectContaining({
+          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] } }),
+        }),
       );
     });
 
@@ -897,6 +936,204 @@ describe('PostsService', () => {
       const empty = await service.search(VIEWER_ID, 'posts', '#', {});
       expect(empty.items).toEqual([]);
       expect(prisma.post.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('privacidad por nota', () => {
+    it('detalle: sin acceso a la nota responde 404 (no revela que existe)', async () => {
+      prisma.post.findUnique.mockResolvedValue(noteRow({ visibility: 'FOLLOWERS' }));
+      access.canViewPost.mockResolvedValue(false);
+      await expect(service.findOne('note-1', VIEWER_ID)).rejects.toBeInstanceOf(NotFoundException);
+      expect(access.canViewPost).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'note-1', visibility: 'FOLLOWERS' }),
+        VIEWER_ID,
+      );
+    });
+
+    it('detalle: una publicación en la papelera es 404 para todos', async () => {
+      prisma.post.findUnique.mockResolvedValue(postRow({ deletedAt: new Date() }));
+      await expect(service.findOne('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('las listas aplican visibleWhere (perfil, notas, búsqueda, explore, home)', async () => {
+      await service.findNotesByUsername('ada', VIEWER_ID, {});
+      await service.findByUsername('ada', VIEWER_ID, {});
+      users.findVisibleAuthorIds.mockResolvedValue([AUTHOR_ID]);
+      await service.search(VIEWER_ID, 'notes', 'hola', {});
+      await service.explore(VIEWER_ID, {});
+      expect(access.visibleWhere).toHaveBeenCalledTimes(4);
+      for (const [args] of prisma.post.findMany.mock.calls) {
+        expect(JSON.stringify(args.where)).toContain('"deletedAt":null');
+      }
+    });
+
+    it('los guardados pasan por visibleWhere: una nota que ya no puede ver desaparece', async () => {
+      await service.findManyByIdsForViewer(['note-1'], VIEWER_ID);
+      expect(prisma.post.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ AND: [VISIBLE] }) }),
+      );
+    });
+
+    it('el conteo de notas es por viewer; el de publicaciones solo excluye la papelera', async () => {
+      await service.countByAuthorIds([AUTHOR_ID], 'NOTE' as never, VIEWER_ID);
+      await service.countByAuthorIds([AUTHOR_ID], 'MEDIA' as never, VIEWER_ID);
+      const [note, media] = prisma.post.groupBy.mock.calls.map(([a]) => a.where);
+      expect(note.AND).toEqual([VISIBLE]);
+      expect(media.AND).toEqual([{ deletedAt: null }]);
+      expect(access.visibleWhere).toHaveBeenCalledTimes(1);
+    });
+
+    it('crea una nota GROUP con su audiencia validada', async () => {
+      prisma.post.create.mockResolvedValue(
+        noteRow({ visibility: 'GROUP', audience: [{ userId: 'u1' }] }),
+      );
+      await service.createNote(AUTHOR_ID, {
+        title: 'Privada',
+        blocks: [{ type: 'PARAGRAPH', text: 'hola' }],
+        visibility: 'GROUP' as never,
+        audienceUserIds: ['u1', 'u1', 'u2'],
+      });
+      expect(access.assertAudience).toHaveBeenCalledWith(AUTHOR_ID, ['u1', 'u1', 'u2']);
+      expect(prisma.post.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            visibility: 'GROUP',
+            audience: { create: [{ userId: 'u1' }, { userId: 'u2' }] },
+          }),
+        }),
+      );
+    });
+
+    it('rechaza audienceUserIds con una visibilidad que no es GROUP', async () => {
+      await expect(
+        service.createNote(AUTHOR_ID, {
+          title: 'x',
+          blocks: [{ type: 'PARAGRAPH', text: 'hola' }],
+          visibility: 'PUBLIC' as never,
+          audienceUserIds: ['u1'],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.post.create).not.toHaveBeenCalled();
+    });
+
+    it('editar: pasar de GROUP a PUBLIC limpia la audiencia', async () => {
+      prisma.post.findUnique.mockResolvedValue(
+        noteRow({ visibility: 'GROUP', audience: [{ userId: 'u1' }] }),
+      );
+      prisma.post.update.mockResolvedValue(noteRow());
+      await service.updateNote('note-1', AUTHOR_ID, { visibility: 'PUBLIC' as never });
+      expect(prisma.postAudience.deleteMany).toHaveBeenCalledWith({ where: { postId: 'note-1' } });
+      expect(prisma.post.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.not.objectContaining({ audience: expect.anything() }),
+        }),
+      );
+    });
+
+    it('editar: pasar a GROUP exige audiencia; ya siendo GROUP se conserva si no se manda', async () => {
+      prisma.post.findUnique.mockResolvedValue(noteRow());
+      await expect(
+        service.updateNote('note-1', AUTHOR_ID, { visibility: 'GROUP' as never }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      prisma.post.findUnique.mockResolvedValue(noteRow({ visibility: 'GROUP' }));
+      prisma.post.update.mockResolvedValue(noteRow({ visibility: 'GROUP' }));
+      await service.updateNote('note-1', AUTHOR_ID, { title: 'Nuevo título' });
+      expect(prisma.postAudience.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('la audiencia solo se devuelve al autor de una nota GROUP', async () => {
+      const row = noteRow({ visibility: 'GROUP' });
+      prisma.post.findUnique.mockResolvedValue(row);
+      prisma.postAudience.findMany.mockResolvedValue([{ postId: 'note-1', userId: 'u1' }]);
+      users.getPublicViewsByIds.mockResolvedValue(
+        new Map([
+          [AUTHOR_ID, authorView],
+          ['u1', { ...authorView, id: 'u1', username: 'u1' }],
+        ]),
+      );
+      const own = await service.findOne('note-1', AUTHOR_ID);
+      expect(own.visibility).toBe('GROUP');
+      expect(own.audience?.map((u) => u.id)).toEqual(['u1']);
+
+      prisma.postAudience.findMany.mockClear();
+      const other = await service.findOne('note-1', VIEWER_ID);
+      expect(other.audience).toBeUndefined();
+      expect(prisma.postAudience.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fileAssetId en imágenes de nota', () => {
+    it('la portada y los bloques IMAGE devuelven fileAssetId', async () => {
+      prisma.post.findUnique.mockResolvedValue(
+        noteRow({
+          coverFileAssetId: 'file-1',
+          blocks: [
+            {
+              id: 'b1',
+              postId: 'note-1',
+              position: 0,
+              type: 'IMAGE',
+              text: null,
+              fileAssetId: 'file-1',
+              caption: 'pie',
+            },
+          ],
+        }),
+      );
+      const note = await service.findOne('note-1', AUTHOR_ID);
+      expect(note.cover?.fileAssetId).toBe('file-1');
+      expect(note.blocks?.[0].image?.fileAssetId).toBe('file-1');
+    });
+
+    it('los medios de una publicación devuelven fileAssetId', async () => {
+      prisma.post.findUnique.mockResolvedValue(postRow());
+      const post = await service.findOne('post-1', AUTHOR_ID);
+      expect(post.media?.[0].fileAssetId).toBe('file-1');
+    });
+  });
+
+  describe('papelera', () => {
+    it('restore: solo el autor, solo si está en la papelera', async () => {
+      prisma.post.findUnique.mockResolvedValueOnce({ authorId: AUTHOR_ID, deletedAt: null });
+      await expect(service.restore('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(NotFoundException);
+      prisma.post.findUnique.mockResolvedValueOnce({ authorId: 'otro', deletedAt: new Date() });
+      await expect(service.restore('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(ForbiddenException);
+      prisma.post.findUnique.mockResolvedValueOnce({ authorId: AUTHOR_ID, deletedAt: new Date() });
+      await service.restore('post-1', AUTHOR_ID);
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'post-1' },
+        data: { deletedAt: null },
+      });
+    });
+
+    it('purgeOwned borra la fila y los archivos sueltos huérfanos', async () => {
+      prisma.post.findUnique.mockResolvedValue(postRow({ deletedAt: new Date() }));
+      await service.purgeOwned('post-1', AUTHOR_ID);
+      expect(prisma.post.delete).toHaveBeenCalledWith({ where: { id: 'post-1' } });
+      expect(files.removeUnusedLoose).toHaveBeenCalledWith(['file-1'], AUTHOR_ID);
+    });
+
+    it('purgeOwned no toca algo que no está en la papelera', async () => {
+      prisma.post.findUnique.mockResolvedValue(postRow());
+      await expect(service.purgeOwned('post-1', AUTHOR_ID)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.post.delete).not.toHaveBeenCalled();
+    });
+
+    it('purgeExpired usa el corte, sigue si una falla y cuenta las borradas', async () => {
+      const cutoff = new Date('2026-11-01T00:00:00Z');
+      prisma.post.findMany.mockResolvedValue([
+        postRow({ id: 'a', deletedAt: new Date('2026-10-01T00:00:00Z') }),
+        postRow({ id: 'b', deletedAt: new Date('2026-10-02T00:00:00Z') }),
+      ]);
+      prisma.post.delete.mockRejectedValueOnce(new Error('boom'));
+      const purged = await service.purgeExpired(cutoff);
+      expect(purged).toBe(1);
+      expect(prisma.post.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { deletedAt: { lt: cutoff } } }),
+      );
     });
   });
 });

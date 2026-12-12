@@ -44,6 +44,10 @@ sabe qué hace el consumidor ni toca S3.
 - Carpetas de grupo/curso vivirán en el módulo futuro `groups`, NO aquí — este módulo es solo
   biblioteca personal.
 
+## Papelera (2026-12-12)
+- `DELETE /api/folders/:id` es **soft delete** del subárbol con el mismo `deletedAt` (409 si algún archivo lo usa una publicación/nota, viva o en papelera). `findOneOrFail` y los listados ignoran lo borrado. `restore` (nombre ocupado → ` (restaurada)`; madre en papelera → raíz), `purgeOwned` y `purgeExpired` los orquesta `src/trash`; la purga hace hard delete + `folder.deleted` (limpieza S3).
+- El nombre único es entre carpetas **vivas** (índices parciales de la migración; no hay `@@unique` en Prisma).
+
 ## Reglas del módulo
 - La autorización por dueño se hace en el servicio (no confiar en el controlador).
 - Cambios de estructura → actualizar `docs/DATA-MODEL.md`.

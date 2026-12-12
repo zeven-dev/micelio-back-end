@@ -55,4 +55,5 @@ devolver una forma anterior al contrato — ver "Procesos eliminados" en `docs/P
 - `utils/account-access.util.ts` (`assertAccountUsable`) rechaza cuentas suspendidas (vigentes) o
   dadas de baja con `403` y `code` `ACCOUNT_SUSPENDED`/`ACCOUNT_BANNED`. En el login va
   **después** de la contraseña y antes de emitir tokens.
+- **Cierre de cuenta:** `POST /api/auth/close-account` (contraseña) → `AccountClosureService.close`. `login` reactiva una cuenta `CLOSED` dentro de la gracia (`reactivated: true`) y la rechaza (`401`) vencida; el resto de rutas dan `403 ACCOUNT_CLOSED`.
 - Para cerrar todas las sesiones de alguien: `UserAccountsService.bumpTokenVersion(userId)`.
