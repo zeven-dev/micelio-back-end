@@ -209,10 +209,71 @@ export class PostsService {
     if (!post) {
       throw new NotFoundException('Publicación no encontrada');
     }
+    // Oculta por moderación: solo su autor la sigue viendo (con el aviso en `hidden`).
+    if (post.hiddenAt && post.authorId !== viewerId) {
+      throw new NotFoundException('Publicación no encontrada');
+    }
     if (!(await this.usersService.canViewContentOf(post.authorId, viewerId))) {
       throw new ForbiddenException('Este perfil es privado');
     }
     return this.toResponse(post, viewerId);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Moderación (admin etapa 2): ocultar sin borrar, ver lo oculto, validar reportes.
+  // ---------------------------------------------------------------------------------------------
+
+  /** Vista de un post para moderadores: ignora ocultamiento y privacidad. */
+  async findOneForModeration(id: string, moderatorId: string): Promise<PostResponseDto> {
+    const post = await this.prisma.post.findUnique({ where: { id }, include: POST_INCLUDE });
+    if (!post) throw new NotFoundException('Publicación no encontrada');
+    return this.toResponse(post, moderatorId);
+  }
+
+  /** Datos mínimos de un post para moderar (existe aunque esté oculto). */
+  async findModerationRef(
+    id: string,
+  ): Promise<{ id: string; authorId: string; kind: PostKind; hiddenAt: Date | null } | null> {
+    return this.prisma.post.findUnique({
+      where: { id },
+      select: { id: true, authorId: true, kind: true, hiddenAt: true },
+    });
+  }
+
+  /**
+   * Un usuario puede reportar este post: existe, no está oculto y el reportero puede verlo.
+   * Devuelve el autor y una copia del contenido para el reporte.
+   */
+  async getReportableSnapshot(
+    id: string,
+    reporterId: string,
+  ): Promise<{ authorId: string; snapshot: Prisma.InputJsonObject }> {
+    const post = await this.prisma.post.findUnique({ where: { id }, include: POST_INCLUDE });
+    if (!post || post.hiddenAt) throw new NotFoundException('Publicación no encontrada');
+    if (!(await this.usersService.canViewContentOf(post.authorId, reporterId))) {
+      throw new NotFoundException('Publicación no encontrada');
+    }
+    return {
+      authorId: post.authorId,
+      snapshot: {
+        kind: post.kind,
+        title: post.title,
+        description: post.description?.slice(0, 500) ?? null,
+        tags: post.tags,
+        mediaCount: post.media.length,
+      },
+    };
+  }
+
+  /** Oculta (`reason` con texto) o vuelve a mostrar (`null`) un post. No se borra nada. */
+  async setHidden(id: string, reason: string | null): Promise<void> {
+    await this.prisma.post.update({
+      where: { id },
+      data:
+        reason === null
+          ? { hiddenAt: null, hiddenReason: null }
+          : { hiddenAt: new Date(), hiddenReason: reason },
+    });
   }
 
   /**
@@ -239,6 +300,7 @@ export class PostsService {
       where: {
         authorId: author.id,
         kind: PostKind.MEDIA,
+        AND: [this.visibleTo(viewerId)],
         // `position` no es único: el desempate por `id` es lo que hace que la página siguiente
         // reanude exactamente donde terminó la anterior.
         ...(cursor
@@ -283,6 +345,7 @@ export class PostsService {
       where: {
         authorId: author.id,
         kind: PostKind.NOTE,
+        AND: [this.visibleTo(viewerId)],
         ...(cursor
           ? {
               OR: [
@@ -546,6 +609,7 @@ export class PostsService {
     const posts = await this.prisma.post.findMany({
       where: {
         authorId: { in: authorIds },
+        hiddenAt: null,
         ...(after && mark
           ? { OR: [{ createdAt: { lt: after } }, { createdAt: after, id: { lt: mark[1] } }] }
           : {}),
@@ -576,7 +640,7 @@ export class PostsService {
     const authorIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
     return this.listRecent(
       viewerId,
-      { authorId: { in: authorIds }, kind: PostKind.MEDIA, media: { some: {} } },
+      { authorId: { in: authorIds }, kind: PostKind.MEDIA, media: { some: {} }, hiddenAt: null },
       query,
     );
   }
@@ -621,7 +685,11 @@ export class PostsService {
         OR: [{ description: contains }, ...(tagMatch ? [{ tags: { has: tagMatch } }] : [])],
       };
     }
-    return this.listRecent(viewerId, { authorId: { in: authorIds }, kind, ...match }, query);
+    return this.listRecent(
+      viewerId,
+      { authorId: { in: authorIds }, kind, hiddenAt: null, ...match },
+      query,
+    );
   }
 
   /** Página keyset por `createdAt` desc, `id` desc sobre un `where` ya restringido por autor. */
@@ -715,7 +783,7 @@ export class PostsService {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return new Map();
     const posts = await this.prisma.post.findMany({
-      where: { id: { in: unique } },
+      where: { id: { in: unique }, ...this.visibleTo(viewerId) },
       include: POST_INCLUDE,
     });
     const responses = await this.toResponseList(posts, viewerId);
@@ -790,6 +858,11 @@ export class PostsService {
     }
   }
 
+  /** Un post oculto por moderación solo lo ve su autor. */
+  private visibleTo(viewerId: string): Prisma.PostWhereInput {
+    return { OR: [{ hiddenAt: null }, { authorId: viewerId }] };
+  }
+
   private async toResponse(post: PostWithRelations, viewerId: string): Promise<PostResponseDto> {
     const [response] = await this.toResponseList([post], viewerId);
     return response;
@@ -855,6 +928,8 @@ export class PostsService {
       viewerHasSaved: interaction.viewerHasSaved,
       ...(isAuthor ? { likeCount: interaction.likeCount } : {}),
       commentCount: interaction.commentCount,
+      // Solo llega a su autor y a moderadores (los demás nunca reciben un post oculto).
+      ...(post.hiddenAt ? { hidden: { at: post.hiddenAt, reason: post.hiddenReason } } : {}),
     };
 
     if (post.kind === PostKind.NOTE) {

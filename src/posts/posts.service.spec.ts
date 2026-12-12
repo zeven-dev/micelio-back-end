@@ -344,6 +344,15 @@ describe('PostsService', () => {
       await expect(service.findOne('post-x', VIEWER_ID)).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('un post oculto por moderación es 404 para los demás y visible (con aviso) para su autor', async () => {
+      prisma.post.findUnique.mockResolvedValue(
+        postRow({ hiddenAt: new Date('2026-12-12T00:00:00Z'), hiddenReason: 'spam' }),
+      );
+      await expect(service.findOne('post-1', VIEWER_ID)).rejects.toBeInstanceOf(NotFoundException);
+      const own = await service.findOne('post-1', AUTHOR_ID);
+      expect(own.hidden).toEqual({ at: new Date('2026-12-12T00:00:00Z'), reason: 'spam' });
+    });
+
     it('403 si el perfil del autor es privado para el viewer', async () => {
       prisma.post.findUnique.mockResolvedValue(postRow());
       users.canViewContentOf.mockResolvedValue(false);
@@ -733,7 +742,7 @@ describe('PostsService', () => {
       // El privado no aporta: solo se consultan las publicaciones del propio viewer.
       expect(prisma.post.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] }, hiddenAt: null } }),
       );
     });
 
@@ -746,7 +755,7 @@ describe('PostsService', () => {
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
       expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] }, hiddenAt: null } }),
       );
     });
 

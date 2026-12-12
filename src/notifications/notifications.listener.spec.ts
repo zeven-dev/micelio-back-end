@@ -142,4 +142,53 @@ describe('NotificationsListener', () => {
       listener.onLiked({ postId: 'p', postAuthorId: 'owner', userId: 'u', tags: [] }),
     ).resolves.toBeUndefined();
   });
+
+  describe('avisos de sistema (admin etapa 2)', () => {
+    it('resultado de un reporte: al reportero, sin actor humano ni detalle de la medida', async () => {
+      await listener.onReportResolved({ reportId: 'r1', reporterId: 'rep', actioned: true });
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'rep',
+          type: NotificationType.REPORT_UPDATE,
+          refId: 'r1',
+          actorId: '00000000-0000-0000-0000-000000000000',
+          preview: 'ACTIONED',
+        }),
+      );
+    });
+
+    it('contenido oculto y advertencia van al dueño con su propio dedupeKey', async () => {
+      await listener.onModerationNotice({
+        recipientId: 'owner',
+        kind: 'CONTENT_HIDDEN',
+        reportId: 'r1',
+        postId: 'p1',
+      });
+      await listener.onModerationNotice({ recipientId: 'owner', kind: 'WARNING', reportId: 'r1' });
+      const calls = service.create.mock.calls.map((c) => c[0]);
+      expect(calls[0]).toMatchObject({ type: NotificationType.CONTENT_HIDDEN, postId: 'p1' });
+      expect(calls[1]).toMatchObject({ type: NotificationType.MODERATION_WARNING });
+      expect(calls[0].dedupeKey).not.toBe(calls[1].dedupeKey);
+    });
+
+    it('respuesta y cierre de ticket avisan al usuario dueño del ticket', async () => {
+      await listener.onTicketReplied({
+        ticketId: 't1',
+        userId: 'u1',
+        messageId: 'm1',
+        preview: 'hola',
+      });
+      await listener.onTicketClosed({ ticketId: 't1', userId: 'u1' });
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'u1',
+          type: NotificationType.TICKET_REPLY,
+          refId: 't1',
+        }),
+      );
+      expect(service.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'u1', type: NotificationType.TICKET_CLOSED }),
+      );
+    });
+  });
 });

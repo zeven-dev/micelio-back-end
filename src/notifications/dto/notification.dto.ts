@@ -32,13 +32,18 @@ export class NotificationDto {
   @ApiProperty({ nullable: true, type: Date })
   readAt: Date | null;
 
-  @ApiProperty({ type: () => UserPublicView })
-  actor: UserPublicView;
+  /** `null` en los avisos de sistema (reporte, moderación, soporte). */
+  @ApiProperty({ nullable: true, type: () => UserPublicView })
+  actor: UserPublicView | null;
 
   @ApiProperty({ nullable: true, type: () => NotificationPostDto })
   post: NotificationPostDto | null;
 
-  /** Texto (recortado) del comentario en `COMMENT` y `REPLY`. */
+  /** Id del reporte (`REPORT_UPDATE`, `CONTENT_HIDDEN`, `MODERATION_WARNING`) o del ticket (`TICKET_*`). */
+  @ApiProperty({ nullable: true, type: String })
+  refId: string | null;
+
+  /** Texto (recortado) del comentario en `COMMENT`/`REPLY`, o del mensaje de soporte/moderación. */
   @ApiProperty({ nullable: true, type: String })
   commentPreview: string | null;
 }

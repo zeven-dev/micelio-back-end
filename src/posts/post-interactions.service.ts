@@ -36,6 +36,7 @@ interface PostRef {
   id: string;
   authorId: string;
   tags: string[];
+  hiddenAt: Date | null;
 }
 
 /** Lo que `posts` (el resto del módulo) necesita de aquí para `viewerHasLiked/.../commentCount`. */
@@ -88,7 +89,7 @@ export class PostInteractionsService {
   private async requirePost(postId: string): Promise<PostRef> {
     const post = await this.prisma.post.findUnique({
       where: { id: postId },
-      select: { id: true, authorId: true, tags: true },
+      select: { id: true, authorId: true, tags: true, hiddenAt: true },
     });
     if (!post) {
       throw new NotFoundException('Publicación no encontrada');
@@ -98,6 +99,10 @@ export class PostInteractionsService {
 
   private async requireVisiblePost(postId: string, viewerId: string): Promise<PostRef> {
     const post = await this.requirePost(postId);
+    // Oculta por moderación: para los demás es como si no existiera.
+    if (post.hiddenAt && post.authorId !== viewerId) {
+      throw new NotFoundException('Publicación no encontrada');
+    }
     if (!(await this.usersService.canViewContentOf(post.authorId, viewerId))) {
       throw new ForbiddenException('Este perfil es privado');
     }
@@ -128,7 +133,7 @@ export class PostInteractionsService {
       }),
       this.prisma.comment.groupBy({
         by: ['postId'],
-        where: { postId: { in: ids } },
+        where: { postId: { in: ids }, hiddenAt: null },
         _count: { _all: true },
       }),
       this.prisma.like.findMany({
@@ -295,7 +300,7 @@ export class PostInteractionsService {
     let parentCommentAuthorId: string | null = null;
     if (dto.parentId) {
       const parent = await this.prisma.comment.findUnique({ where: { id: dto.parentId } });
-      if (!parent || parent.postId !== postId) {
+      if (!parent || parent.postId !== postId || parent.hiddenAt) {
         throw new NotFoundException('Comentario padre no encontrado');
       }
       parentId = parent.parentId ?? parent.id;
@@ -327,7 +332,11 @@ export class PostInteractionsService {
     query: CursorPaginationDto,
   ): Promise<CursorPage<CommentDto>> {
     await this.requireVisiblePost(postId, viewerId);
-    const { page, nextCursor } = await this.pageOfComments({ postId, parentId: null }, query);
+    const { page, nextCursor } = await this.pageOfComments(
+      { postId, parentId: null },
+      query,
+      viewerId,
+    );
 
     const [authors, replyCounts] = await Promise.all([
       this.usersService.getPublicViewsByIds(
@@ -358,7 +367,10 @@ export class PostInteractionsService {
       throw new NotFoundException('Comentario no encontrado');
     }
 
-    const { page, nextCursor } = await this.pageOfComments({ parentId: rootId }, query);
+    if (root.hiddenAt && root.authorId !== viewerId) {
+      throw new NotFoundException('Comentario no encontrado');
+    }
+    const { page, nextCursor } = await this.pageOfComments({ parentId: rootId }, query, viewerId);
     const authors = await this.usersService.getPublicViewsByIds(
       page.map((comment) => comment.authorId),
       viewerId,
@@ -428,12 +440,15 @@ export class PostInteractionsService {
   private async pageOfComments(
     where: { postId: string; parentId: null } | { parentId: string },
     query: CursorPaginationDto,
+    viewerId: string,
   ): Promise<{ page: Comment[]; nextCursor: string | null }> {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isItemCursor) : null;
     const rows = await this.prisma.comment.findMany({
       where: {
         ...where,
+        // Un comentario oculto por moderación solo lo ve su autor.
+        AND: [{ OR: [{ hiddenAt: null }, { authorId: viewerId }] }],
         ...(cursor
           ? {
               OR: [
@@ -464,7 +479,7 @@ export class PostInteractionsService {
     if (rootIds.length === 0) return new Map();
     const rows = await this.prisma.comment.groupBy({
       by: ['parentId'],
-      where: { parentId: { in: rootIds } },
+      where: { parentId: { in: rootIds }, hiddenAt: null },
       _count: { _all: true },
     });
     return new Map(
@@ -489,6 +504,47 @@ export class PostInteractionsService {
       parentId: comment.parentId,
       createdAt: comment.createdAt,
       ...(isRoot ? { replyCount: replyCounts.get(comment.id) ?? 0 } : {}),
+      ...(comment.hiddenAt ? { hidden: true } : {}),
     };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Moderación (admin etapa 2)
+  // -------------------------------------------------------------------------------------------
+
+  /** Comentario reportable: existe, no está oculto y el reportero puede ver su post. */
+  async getReportableComment(
+    commentId: string,
+    reporterId: string,
+  ): Promise<{ authorId: string; postId: string; body: string }> {
+    const comment = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    if (!comment || comment.hiddenAt) throw new NotFoundException('Comentario no encontrado');
+    await this.requireVisiblePost(comment.postId, reporterId);
+    return { authorId: comment.authorId, postId: comment.postId, body: comment.body };
+  }
+
+  /** Datos mínimos de un comentario para moderar (existe aunque esté oculto). */
+  async findCommentModerationRef(commentId: string): Promise<{
+    id: string;
+    postId: string;
+    authorId: string;
+    body: string;
+    hiddenAt: Date | null;
+  } | null> {
+    return this.prisma.comment.findUnique({
+      where: { id: commentId },
+      select: { id: true, postId: true, authorId: true, body: true, hiddenAt: true },
+    });
+  }
+
+  /** Oculta (`reason`) o muestra (`null`) un comentario; sus respuestas quedan con él. */
+  async setCommentHidden(commentId: string, reason: string | null): Promise<void> {
+    await this.prisma.comment.update({
+      where: { id: commentId },
+      data:
+        reason === null
+          ? { hiddenAt: null, hiddenReason: null }
+          : { hiddenAt: new Date(), hiddenReason: reason },
+    });
   }
 }

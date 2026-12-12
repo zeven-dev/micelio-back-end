@@ -243,6 +243,7 @@ usuario normal son la prioridad).
   (`admin_audit_logs`); endpoints `/api/admin` de usuarios, solicitudes y auditoría.
 - [ ] **Etapa 1 — clientes**: panel `/admin` en la web (usuarios, ficha, solicitudes,
   auditoría), check de verificado con color por tipo en web y app, elegir tipo en el perfil.
+- [x] **Etapa 2 (back, 2026-12-12)**: reportes, cola, ocultar, baja con desmonte, tickets y `SupportGrant` REPORTS — ver `STATUS.md`. Pendiente de esta línea: métricas y bibliotecas en solo lectura.
 - [ ] **Etapa 2 — moderación y soporte**: reportes (spam, inapropiado, plagio, acoso, otro),
   ocultar contenido (no destructivo), baja definitiva con desmonte y anonimización diferida,
   métricas, bibliotecas en solo lectura, `SupportGrant` por ámbito (sin chats).

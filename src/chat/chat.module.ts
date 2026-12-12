@@ -11,5 +11,6 @@ import { ChatService } from './chat.service';
   imports: [UsersModule, SocialModule, StorageModule, AdminModule],
   controllers: [ChatController, ChatAdminController],
   providers: [ChatService],
+  exports: [ChatService],
 })
 export class ChatModule {}

@@ -10,6 +10,7 @@ extraíble** — reglas en `docs/ARCHITECTURE.md` ("`notifications`: módulo ais
 - `POST /notifications/read-all` → `{ updated }`.
 - `POST /notifications/:id/read` → `{ id, readAt }`; `404` si no existe o es de otro usuario.
 - `Notification` = `{ id, type, createdAt, readAt, actor: UserPublic, post: {id, kind, thumbnailUrl, title}|null, commentPreview }`.
+- Tipos de sistema (sin actor, `actor: null`, con `refId`): `REPORT_UPDATE`, `CONTENT_HIDDEN`, `MODERATION_WARNING`, `TICKET_REPLY`, `TICKET_CLOSED` (admin etapa 2; eventos `report.resolved`, `moderation.notice`, `ticket.*`).
 - Tipos: `FOLLOW`, `FOLLOW_BACK` (al que siguió primero), `MUTUAL` (a quien cerró el ciclo),
   `LIKE`, `COMMENT` (comentario en tu publicación), `REPLY` (respuesta a tu comentario).
 

@@ -57,6 +57,69 @@ enum AdminAuditAction {
   ACCOUNT_TYPE_REJECTED
   /// Un admin leyó chats ajenos (`targetType`: `user` o `conversation`). Solo lectura, siempre auditado.
   CHAT_VIEWED
+  /// Etapa 2: un reporte se resolvió (`metadata.action`).
+  REPORT_RESOLVED
+  CONTENT_HIDDEN
+  CONTENT_UNHIDDEN
+  USER_WARNED
+  USER_BANNED
+  USER_UNBANNED
+  /// El job desmontó el contenido de una cuenta dada de baja.
+  USER_TEARDOWN
+  SUPPORT_GRANT_CREATED
+  SUPPORT_GRANT_REVOKED
+  TICKET_REPLIED
+  TICKET_CLOSED
+  TICKET_REOPENED
+}
+
+/// Qué se reporta. Una nota es un `Post` con `kind: NOTE`, así que va como `POST`.
+enum ReportTargetType {
+  POST
+  COMMENT
+  USER
+  MESSAGE
+}
+
+enum ReportReason {
+  SPAM
+  INAPPROPRIATE
+  PLAGIARISM
+  HARASSMENT
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
+/// Lo que un moderador decidió sobre un reporte.
+enum ModerationAction {
+  DISMISS
+  HIDE
+  WARN
+  SUSPEND
+  BAN
+}
+
+/// Ámbito de una delegación a SUPPORT. Hoy solo `REPORTS` se hace cumplir.
+enum SupportScope {
+  REPORTS
+}
+
+enum TicketStatus {
+  OPEN
+  ANSWERED
+  CLOSED
+}
+
+enum TicketCategory {
+  ACCOUNT
+  BUG
+  CONTENT
+  OTHER
 }
 
 /// Presentación del feed propio: cuadrícula de celdas 1:1 o masonry por relación de aspecto.
@@ -128,6 +191,11 @@ model User {
   /// cambio de contraseña). Va en el JWT como `tv` y se compara en cada petición.
   tokenVersion           Int           @default(0)
   lastSeenAt             DateTime?
+  /// Baja definitiva (etapa 2): `teardownAt` = cuándo se desmonta el contenido (30 días tras la
+  /// baja, reversible hasta entonces); `teardownDoneAt` = ya se desmontó y se anonimizó.
+  bannedAt               DateTime?
+  teardownAt             DateTime?
+  teardownDoneAt         DateTime?
 
   /// Texto de búsqueda (Fase 9): `username` + `name` en minúsculas y sin acentos, mantenido por
   /// `UsersService` (`buildUserSearchText`). Lo consulta `GET /api/search?type=users` con
@@ -144,6 +212,9 @@ model User {
   comments   Comment[]
   emailCodes EmailCode[]
 
+  ticketsOpened SupportTicket[]
+  reportsFiled  Report[]       @relation("ReportReporter")
+
   conversationsAsA     Conversation[]            @relation("ConversationUserA")
   conversationsAsB     Conversation[]            @relation("ConversationUserB")
   conversationParts    ConversationParticipant[]
@@ -153,6 +224,7 @@ model User {
   verificationsGranted Verification[] @relation("VerificationGrantedBy")
 
   @@index([status])
+  @@index([teardownAt])
   @@index([requestedAccountType])
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_searchText_trgm_idx")
   @@map("users")
@@ -282,6 +354,9 @@ model Post {
   coverFileAssetId String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  /// Moderación no destructiva: oculto = invisible para todos salvo su autor y el admin.
+  hiddenAt         DateTime?
+  hiddenReason     String?
 
   author         User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
   media          PostMedia[]
@@ -390,6 +465,8 @@ model Comment {
   body      String
   parentId  String?
   createdAt DateTime @default(now())
+  hiddenAt     DateTime?
+  hiddenReason String?
 
   post    Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
   author  User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
@@ -434,6 +511,12 @@ enum NotificationType {
   LIKE
   COMMENT
   REPLY
+  /// Avisos de sistema (sin actor): `actorId` = `SYSTEM_ACTOR_ID`, `refId` = reporte o ticket.
+  REPORT_UPDATE
+  CONTENT_HIDDEN
+  MODERATION_WARNING
+  TICKET_REPLY
+  TICKET_CLOSED
 }
 
 /// Aviso para `recipientId` generado por `actorId`. **Sin FKs** a propósito (módulo extraíble,
@@ -447,6 +530,7 @@ model NotificationItem {
   type        NotificationType
   postId      String?
   commentId   String?
+  refId       String?
   /// Texto del comentario (recortado) para pintar el aviso sin consultar `comments`.
   preview     String?
   dedupeKey   String
@@ -525,6 +609,8 @@ model Message {
   imageHeight    Int?
   createdAt      DateTime  @default(now())
   deletedAt      DateTime?
+  hiddenAt       DateTime?
+  hiddenReason   String?
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
@@ -532,4 +618,82 @@ model Message {
   @@index([conversationId, createdAt, id])
   @@index([senderId])
   @@map("messages")
+}
+
+/// Reporte de un usuario sobre contenido o una cuenta (cola de moderación).
+model Report {
+  id             String            @id @default(uuid())
+  reporterId     String
+  targetType     ReportTargetType
+  targetId       String
+  /// Dueño del contenido (o el propio usuario reportado): a quién se sanciona.
+  targetOwnerId  String
+  reason         ReportReason
+  details        String?
+  status         ReportStatus      @default(OPEN)
+  /// Copia del contenido al reportar (el chat es privado y el contenido puede cambiar o borrarse).
+  snapshot       Json
+  action         ModerationAction?
+  resolutionNote String?
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime          @default(now())
+
+  reporter User @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  /// Un usuario reporta un mismo objetivo una sola vez.
+  @@unique([reporterId, targetType, targetId])
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@index([targetOwnerId])
+  @@index([reporterId, createdAt])
+  @@map("reports")
+}
+
+/// Delegación de ADMIN a SUPPORT por ámbito y con vencimiento.
+model SupportGrant {
+  id            String       @id @default(uuid())
+  supportUserId String
+  scope         SupportScope
+  grantedById   String
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@index([supportUserId, scope, expiresAt])
+  @@map("support_grants")
+}
+
+model SupportTicket {
+  id            String         @id @default(uuid())
+  userId        String
+  subject       String
+  category      TicketCategory @default(OTHER)
+  status        TicketStatus   @default(OPEN)
+  lastMessageAt DateTime       @default(now())
+  closedAt      DateTime?
+  closedById    String?
+  createdAt     DateTime       @default(now())
+
+  user     User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SupportTicketMessage[]
+
+  @@index([userId, lastMessageAt])
+  @@index([status, lastMessageAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketMessage {
+  id        String   @id @default(uuid())
+  ticketId  String
+  authorId  String
+  /// `true` si lo escribió el staff (ADMIN/SUPPORT): el cliente no ve quién fue.
+  isStaff   Boolean  @default(false)
+  body      String
+  createdAt DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("support_ticket_messages")
 }

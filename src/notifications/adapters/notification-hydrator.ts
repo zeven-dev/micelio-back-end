@@ -4,6 +4,7 @@ import { PostResponseDto } from '../../posts/dto/post-response.dto';
 import { PostsService } from '../../posts/posts.service';
 import { UsersService } from '../../users/users.service';
 import { NotificationDto, NotificationPostDto } from '../dto/notification.dto';
+import { SYSTEM_NOTIFICATION_TYPES } from '../system-notifications';
 
 /**
  * **Única costura de `notifications` con otros dominios** (ver `docs/ARCHITECTURE.md` y
@@ -40,13 +41,15 @@ export class NotificationHydrator {
     const actors = await this.usersService.getPublicViewsByIds([...activeActors], recipientId);
 
     return rows.flatMap((row): NotificationDto[] => {
-      const actor = actors.get(row.actorId);
-      if (!actor) return [];
+      const isSystem = SYSTEM_NOTIFICATION_TYPES.includes(row.type);
+      const actor = isSystem ? null : (actors.get(row.actorId) ?? null);
+      if (!isSystem && !actor) return [];
       let post: NotificationPostDto | null = null;
       if (row.postId) {
         const found = visiblePosts.get(row.postId);
-        if (!found) return [];
-        post = toNotificationPost(found);
+        // En avisos de sistema el post puede haber desaparecido: el aviso sigue sin él.
+        if (!found && !isSystem) return [];
+        post = found ? toNotificationPost(found) : null;
       }
       return [
         {
@@ -56,6 +59,7 @@ export class NotificationHydrator {
           readAt: row.readAt,
           actor,
           post,
+          refId: row.refId,
           commentPreview: row.preview,
         },
       ];

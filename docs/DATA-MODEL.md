@@ -459,6 +459,15 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 - **Report** (reportes de usuarios: spam, contenido inapropiado, plagio, acoso, otro) y
   `hiddenAt`/`hiddenReason` en `Post` (moderación no destructiva). Ver el análisis del módulo.
 
+### Admin etapa 2 — implementado (2026-12-12)
+- **Report** (`reports`): `reporterId` (FK `users`, cascade), `targetType` (POST|COMMENT|USER|MESSAGE), `targetId` y `targetOwnerId` en frío, `reason` (SPAM|INAPPROPRIATE|PLAGIARISM|HARASSMENT|OTHER), `details?`, `status` (OPEN|DISMISSED|ACTIONED), `snapshot` (JSON: copia del contenido al reportar; en chat es la única copia), `action?`, `resolutionNote?`, `resolvedById?`, `resolvedAt?`. Único `(reporterId, targetType, targetId)` = un reporte por persona y objetivo. *Por qué:* la cola debe sobrevivir a que el contenido cambie o se borre.
+- **SupportGrant** (`support_grants`): `supportUserId`, `scope` (hoy solo `REPORTS`), `grantedById`, `expiresAt`, `revokedAt?`. Sin FKs (auditoría histórica). Los chats nunca son delegables.
+- **SupportTicket / SupportTicketMessage** (`support_tickets`, `support_ticket_messages`): `status` OPEN|ANSWERED|CLOSED, `category`, `lastMessageAt`; el mensaje lleva `isStaff` (el usuario no ve quién del staff respondió).
+- `hiddenAt`/`hiddenReason` en `Post`, `Comment` y `Message`: moderación no destructiva y reversible.
+- `User.bannedAt`, `teardownAt` (baja + 30 días, reversible hasta entonces) y `teardownDoneAt`; el desmonte borra publicaciones, comentarios, interacciones, seguimientos, biblioteca y S3, vacía mensajes y anonimiza la fila.
+- `NotificationType` + `REPORT_UPDATE, CONTENT_HIDDEN, MODERATION_WARNING, TICKET_REPLY, TICKET_CLOSED`; `NotificationItem.refId` (reporte o ticket); actor de sistema `00000000-0000-0000-0000-000000000000`.
+- `AdminAuditAction` + `REPORT_RESOLVED, CONTENT_HIDDEN, CONTENT_UNHIDDEN, USER_WARNED, USER_BANNED, USER_UNBANNED, USER_TEARDOWN, SUPPORT_GRANT_CREATED, SUPPORT_GRANT_REVOKED, TICKET_REPLIED, TICKET_CLOSED, TICKET_REOPENED`.
+
 ### Fase 12 — Futuro (diseñar al llegar)
 - Órdenes/pagos del market (proveedor detrás de interfaz, ver `ARCHITECTURE.md`).
 - Validación de cédula y rol profesor contra bases de datos de la Universidad de Antioquia.
@@ -482,3 +491,4 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 | 2026-09-02 | Fase 3: `Follow` (con `isFavorite`, único por par y cascade a `User`); migración `20260902100000_add_follows` | Grafo social, favoritos y la regla de visibilidad por follow mutuo |
 | 2026-12-04 | Etapa 1 del admin: `Role` sin `TEACHER`; enums `AccountType`, `AccountStatus`, `VerificationSource`, `AdminAuditAction`; en `User` `accountType`, `requestedAccountType`, `accountTypeRequestedAt`, `status`, `suspendedUntil`, `statusReason`, `tokenVersion`, `lastSeenAt`; tablas `verifications` y `admin_audit_logs` | Decisiones del dueño: roles de plataforma separados de los tipos de usuario, suspensión, verificado por periodos, auditoría |
 | 2026-12-04 | `User.emailVerifiedAt`; tabla `EmailCode` + enum `EmailCodePurpose`; migración `add_email_verification_codes` | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar contraseña |
+| 2026-12-12 | Admin etapa 2: `reports`, `support_grants`, `support_tickets(+_messages)`, `hiddenAt` en posts/comments/messages, baja con desmonte en `users`, tipos de notificación de sistema | Moderación y soporte |

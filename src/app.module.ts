@@ -4,6 +4,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
+import { ModerationModule } from './moderation/moderation.module';
+import { ReportsModule } from './reports/reports.module';
+import { SupportModule } from './support/support.module';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { ChatModule } from './chat/chat.module';
@@ -40,6 +43,9 @@ import { UsersModule } from './users/users.module';
     NotificationsModule,
     ChatModule,
     AdminModule,
+    ReportsModule,
+    SupportModule,
+    ModerationModule,
   ],
   controllers: [AppController],
   providers: [

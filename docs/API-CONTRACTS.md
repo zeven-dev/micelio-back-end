@@ -524,6 +524,18 @@ en tabs; mezclarlos obligaría a rankear dos formas de contenido incomparables e
 - `GET /api/chat/unread-count` → `{ count, requests }` (conversaciones del inbox con no leídos; solicitudes recibidas).
 - Admin (solo ADMIN, auditado): `GET /api/admin/chat/users/:userId/conversations` → `{ items: { id, status, participants: UserPublic[], lastMessageAt }[], nextCursor }`; `GET /api/admin/chat/conversations/:id/messages` → mensajes con contenido aunque estén eliminados (`deletedAt`).
 
+### Admin etapa 2 — reportes, moderación y soporte
+Usuario (todo JWT):
+- `POST /api/reports { targetType: POST|COMMENT|USER|MESSAGE, targetId, reason: SPAM|INAPPROPRIATE|PLAGIARISM|HARASSMENT|OTHER, details? (≤500) }` → `201 { id, status, createdAt }`. Una nota es `POST`. `404` si no existe o no puedes verlo (en `MESSAGE`, si no eres participante o es tuyo), `400` si es tuyo, `409` si ya lo reportaste, `429` tras 20 reportes en 24 h.
+- `GET|POST /api/support/tickets`, `GET /api/support/tickets/:id`, `POST …/:id/messages { body }`, `POST …/:id/close`. `Ticket`: `{ id, subject, category: ACCOUNT|BUG|CONTENT|OTHER, status: OPEN|ANSWERED|CLOSED, createdAt, lastMessageAt, closedAt, lastMessagePreview }`; el detalle suma `messages: { id, body, fromStaff, createdAt }[]`. Crear: `{ subject (3–120), category?, body (≤2000) }`; `409` con 3 abiertos.
+- `Post.hidden?: { at, reason }` y `Comment.hidden?: true`: solo los ve el autor; para los demás el contenido no existe (404 / ausente).
+- `Notification.actor` ahora es `UserPublic | null` y hay `refId`; tipos de sistema: `REPORT_UPDATE` (`commentPreview` = `ACTIONED|DISMISSED`), `CONTENT_HIDDEN`, `MODERATION_WARNING` (`commentPreview` = mensaje), `TICKET_REPLY`, `TICKET_CLOSED`.
+Staff (`/api/admin`):
+- `GET /admin/reports?status=OPEN|DISMISSED|ACTIONED&targetType&cursor&limit` (cola: OPEN antiguos primero; historial recientes primero), `GET /admin/reports/:id` (suma `post`), `POST /admin/reports/:id/resolve { action: DISMISS|WARN|HIDE|SUSPEND|BAN, note?, userMessage?, until? }` → `{ report, closedSiblings }`. ADMIN, o SUPPORT con grant REPORTS (solo DISMISS/WARN; `403` si no). `SUSPEND` exige `until` futuro (≤1 año); `HIDE` no aplica a `USER`.
+- `GET|POST /admin/support-grants`, `DELETE /admin/support-grants/:id` (solo ADMIN; `{ supportUserId, scope?, days? 1–90 }`).
+- `GET /admin/tickets?status` (por defecto OPEN), `GET /admin/tickets/:id`, `POST …/:id/messages`, `POST …/:id/close` (ADMIN y SUPPORT), `POST …/:id/reopen` (ADMIN).
+- `POST /admin/content/unhide { targetType, targetId, reason? }`, `POST /admin/users/:id/ban { reason }`, `POST /admin/users/:id/unban` (solo ADMIN).
+
 ## `GET /api/feed` — algoritmo del home (especificación exacta)
 
 Determinista, sin ML, sin aleatoriedad: **mismo viewer + mismo estado de afinidad + mismo
@@ -637,3 +649,4 @@ Con `q` presente, después de filtrar por visibilidad:
 | 2026-12-04 | Cuenta: `register` deja de devolver tokens; `login` responde `403 EMAIL_NOT_VERIFIED`; nuevos `verify-email`, `verify-email/resend`, `password/forgot`, `password/reset`, `password/change`; `code`/`details` opcionales en el envelope de error | Decisión del dueño: verificar el correo con código para poder entrar, y recuperar/cambiar contraseña |
 | 2026-12-12 | Fase 9: `GET /api/search` (`users`/`posts`/`notes`) y `GET /api/explore` implementados con orden v1 (recencia) en vez de afinidad; `User.searchText` interno | La afinidad (Fase 5) aún no existe; los clientes ya pueden construir Buscar |
 | 2026-12-12 | Notificaciones v1: `GET /api/notifications`, `GET /api/notifications/unread-count`, `POST /api/notifications/read-all`, `POST /api/notifications/:id/read` | Decisión del dueño: follow mutuo notifica a ambas partes; llenar la pestaña Actividad |
+| 2026-12-12 | Admin etapa 2: reportes, cola de moderación, grants, tickets, `hidden` en Post/Comment, notificaciones de sistema (`actor` nullable, `refId`), ban/unban | Moderación y soporte |

@@ -7,11 +7,13 @@ import {
 } from '../common/dto/cursor-pagination.dto';
 import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_NOTIFICATION_TYPES } from './system-notifications';
 import { NotificationHydrator } from './adapters/notification-hydrator';
 import { NOTIFICATION_CHANNELS, NotificationChannel } from './channels/notification-channel';
 import { MarkAllReadDto, MarkReadDto, NotificationDto } from './dto/notification.dto';
 
 export const PREVIEW_MAX_LENGTH = 140;
+export { SYSTEM_ACTOR_ID, SYSTEM_NOTIFICATION_TYPES };
 /** Lecturas máximas por página al rellenar los huecos que deja el filtro de privacidad. */
 const MAX_FILL_ATTEMPTS = 5;
 
@@ -23,6 +25,8 @@ export interface CreateNotificationInput {
   dedupeKey: string;
   postId?: string;
   commentId?: string;
+  /** Reporte o ticket al que se refiere un aviso de sistema. */
+  refId?: string;
   preview?: string;
 }
 
@@ -75,6 +79,7 @@ export class NotificationsService {
           dedupeKey: input.dedupeKey,
           postId: input.postId ?? null,
           commentId: input.commentId ?? null,
+          refId: input.refId ?? null,
           preview: input.preview ?? null,
         },
       });

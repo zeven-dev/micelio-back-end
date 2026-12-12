@@ -262,6 +262,129 @@ export class UserAccountsService {
     });
   }
 
+  /**
+   * Baja definitiva (etapa 2): corta las sesiones y programa el desmonte del contenido en
+   * `teardownAt`. Reversible con `unban` mientras el desmonte no haya corrido.
+   */
+  async ban(userId: string, reason: string, teardownAt: Date): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        status: AccountStatus.BANNED,
+        statusReason: reason,
+        suspendedUntil: null,
+        bannedAt: new Date(),
+        teardownAt,
+        tokenVersion: { increment: 1 },
+      },
+    });
+  }
+
+  /** Deshace una baja que aún no se desmontó; `409` si ya es irreversible. */
+  async unban(userId: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { status: true, teardownDoneAt: true },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+    if (user.status !== AccountStatus.BANNED) {
+      throw new ConflictException('La cuenta no está dada de baja');
+    }
+    if (user.teardownDoneAt) {
+      throw new ConflictException(
+        'El contenido de esta cuenta ya se desmontó; no se puede revertir',
+      );
+    }
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        status: AccountStatus.ACTIVE,
+        statusReason: null,
+        bannedAt: null,
+        teardownAt: null,
+        tokenVersion: { increment: 1 },
+      },
+    });
+  }
+
+  /** Cuentas dadas de baja cuyo desmonte ya venció y aún no corrió (nunca un ADMIN). */
+  async listDueTeardowns(now: Date, limit: number): Promise<string[]> {
+    const rows = await this.prisma.user.findMany({
+      where: {
+        status: AccountStatus.BANNED,
+        teardownAt: { lte: now },
+        teardownDoneAt: null,
+        role: { not: Role.ADMIN },
+      },
+      select: { id: true },
+      orderBy: { teardownAt: 'asc' },
+      take: limit,
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Estado de la cuenta para decidir si el desmonte sigue vigente. */
+  async getTeardownState(userId: string): Promise<{
+    status: AccountStatus;
+    teardownAt: Date | null;
+    teardownDoneAt: Date | null;
+  } | null> {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { status: true, teardownAt: true, teardownDoneAt: true },
+    });
+  }
+
+  /**
+   * Desmonta el contenido y la información de una cuenta dada de baja: borra publicaciones,
+   * comentarios, interacciones, seguimientos, biblioteca y vacía los mensajes; anonimiza la fila
+   * de usuario (se conserva para no romper reportes ni auditoría). Idempotente. Los archivos de
+   * S3 los borra quien llama **antes** (así un fallo de S3 deja la cuenta pendiente, no a medias).
+   * Excepción deliberada a la regla 7: es el ciclo de vida de la cuenta, un solo lugar y una
+   * sola transacción.
+   */
+  async teardown(userId: string): Promise<void> {
+    const anonymous = `eliminado-${userId.slice(0, 8)}`;
+    await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user || user.status !== AccountStatus.BANNED || user.teardownDoneAt) return;
+      await tx.comment.deleteMany({ where: { authorId: userId } });
+      await tx.post.deleteMany({ where: { authorId: userId } });
+      await tx.like.deleteMany({ where: { userId } });
+      await tx.savedPost.deleteMany({ where: { userId } });
+      await tx.follow.deleteMany({
+        where: { OR: [{ followerId: userId }, { followedId: userId }] },
+      });
+      await tx.fileAsset.deleteMany({ where: { ownerId: userId } });
+      await tx.folder.deleteMany({ where: { userId } });
+      await tx.verification.deleteMany({ where: { userId } });
+      await tx.emailCode.deleteMany({ where: { userId } });
+      await tx.message.updateMany({
+        where: { senderId: userId },
+        data: { body: null, imageKey: null, deletedAt: new Date() },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          email: `${anonymous}@micelio.invalid`,
+          cedula: anonymous,
+          username: anonymous,
+          name: null,
+          bio: null,
+          avatarKey: null,
+          bannerKey: null,
+          passwordHash: '!',
+          searchText: '',
+          accountType: null,
+          requestedAccountType: null,
+          isPublic: false,
+          tokenVersion: { increment: 1 },
+          teardownDoneAt: new Date(),
+        },
+      });
+    });
+  }
+
   /** Cambia el rol de plataforma y cierra las sesiones abiertas (el rol viaja en el token). */
   async setRole(userId: string, role: Role): Promise<void> {
     await this.prisma.user.update({

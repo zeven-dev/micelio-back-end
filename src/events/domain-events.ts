@@ -20,6 +20,10 @@ export const DOMAIN_EVENTS = {
   COMMENT_DELETED: 'comment.deleted',
   COMMENT_UPDATED: 'comment.updated',
   FOLDER_DELETED: 'folder.deleted',
+  REPORT_RESOLVED: 'report.resolved',
+  MODERATION_NOTICE: 'moderation.notice',
+  TICKET_REPLIED: 'ticket.replied',
+  TICKET_CLOSED: 'ticket.closed',
 } as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];
@@ -121,4 +125,37 @@ export interface FolderDeletedEvent {
   userId: string;
   /** La carpeta borrada y todas sus descendientes, incluida ella misma. */
   folderIds: string[];
+}
+
+/** Un moderador resolvió un reporte: se avisa a quien lo hizo (sin detalle de la sanción). */
+export interface ReportResolvedEvent {
+  reportId: string;
+  reporterId: string;
+  /** `true` si se tomó una medida; `false` si se descartó. */
+  actioned: boolean;
+}
+
+/** Aviso al dueño del contenido o la cuenta moderada. */
+export interface ModerationNoticeEvent {
+  recipientId: string;
+  kind: 'CONTENT_HIDDEN' | 'WARNING';
+  reportId: string;
+  /** Publicación o nota afectada, si la hay. */
+  postId?: string;
+  /** Texto del moderador para el usuario (opcional). */
+  message?: string;
+}
+
+/** El staff respondió un ticket. */
+export interface TicketRepliedEvent {
+  ticketId: string;
+  userId: string;
+  /** Id del mensaje: hace único el aviso por respuesta. */
+  messageId: string;
+  preview: string;
+}
+
+export interface TicketClosedEvent {
+  ticketId: string;
+  userId: string;
 }

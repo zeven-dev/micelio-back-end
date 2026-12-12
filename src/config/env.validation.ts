@@ -12,6 +12,10 @@ export const envValidationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().min(16).required(),
   JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
 
+  // Baja definitiva: días hasta desmontar el contenido (reversible antes) y si corre el job.
+  TEARDOWN_DELAY_DAYS: Joi.number().integer().min(1).default(30),
+  TEARDOWN_JOB_ENABLED: Joi.boolean().default(true),
+
   UPLOAD_MAX_IMAGE_MB: Joi.number().positive().default(15),
   UPLOAD_MAX_VIDEO_MB: Joi.number().positive().default(250),
   UPLOAD_MAX_AUDIO_MB: Joi.number().positive().default(50),

@@ -34,3 +34,6 @@ Todo es `@Roles(Role.ADMIN)` a nivel de controlador. SUPPORT entra en la etapa 2
   salen en respuestas de este módulo.
 - Moderación **no destructiva** (decisión del dueño): cuando llegue ocultar contenido, se oculta,
   no se borra.
+
+## Etapa 2
+Reportes, moderación, soporte y baja definitiva viven en `src/moderation`, `src/reports` y `src/support`. Este módulo solo expone `AdminService.recordAction()` (auditoría genérica) y mantiene `admin_audit_logs`.

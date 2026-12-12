@@ -387,6 +387,67 @@ export class ChatService {
 
   // ───────────────────────── Internos ─────────────────────────
 
+  // -------------------------------------------------------------------------------------------
+  // Moderación (admin etapa 2). El chat es privado: solo el reporte guarda una copia.
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * Valida que `reporterId` participa en la conversación del mensaje y que el mensaje es de la
+   * otra persona; devuelve el remitente y una copia del mensaje con sus 3 anteriores.
+   */
+  async getReportableMessage(
+    messageId: string,
+    reporterId: string,
+  ): Promise<{ senderId: string; conversationId: string; snapshot: Prisma.InputJsonObject }> {
+    const message = await this.prisma.message.findUnique({ where: { id: messageId } });
+    if (!message) throw new NotFoundException('Mensaje no encontrado');
+    await this.requireParticipant(reporterId, message.conversationId);
+    if (message.senderId === reporterId || message.deletedAt || message.hiddenAt) {
+      throw new NotFoundException('Mensaje no encontrado');
+    }
+    const before = await this.prisma.message.findMany({
+      where: {
+        conversationId: message.conversationId,
+        deletedAt: null,
+        createdAt: { lte: message.createdAt },
+        id: { not: message.id },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 3,
+    });
+    const line = (m: Message) => ({
+      senderId: m.senderId,
+      text: m.body?.slice(0, 500) ?? null,
+      hasImage: m.imageKey !== null,
+      at: m.createdAt.toISOString(),
+    });
+    return {
+      senderId: message.senderId,
+      conversationId: message.conversationId,
+      snapshot: { message: line(message), context: before.reverse().map(line) },
+    };
+  }
+
+  async findMessageModerationRef(
+    messageId: string,
+  ): Promise<{ id: string; senderId: string; hiddenAt: Date | null } | null> {
+    return this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: { id: true, senderId: true, hiddenAt: true },
+    });
+  }
+
+  /** Oculta (`reason`) o muestra (`null`) un mensaje: para los dos participantes se ve como eliminado. */
+  async setMessageHidden(messageId: string, reason: string | null): Promise<void> {
+    await this.prisma.message.update({
+      where: { id: messageId },
+      data:
+        reason === null
+          ? { hiddenAt: null, hiddenReason: null }
+          : { hiddenAt: new Date(), hiddenReason: reason },
+    });
+  }
+
   private peerOf(conversation: Conversation, meId: string): string {
     return conversation.userAId === meId ? conversation.userBId : conversation.userAId;
   }
@@ -495,7 +556,7 @@ export class ChatService {
 
   /** `reveal` (solo admin) deja ver el contenido de un mensaje eliminado. */
   private async toMessageDto(message: Message, reveal = false): Promise<MessageDto> {
-    const hidden = message.deletedAt !== null && !reveal;
+    const hidden = (message.deletedAt !== null || !!message.hiddenAt) && !reveal;
     let image: MessageDto['image'] = null;
     if (message.imageKey && !hidden) {
       const signed = await this.storage.getSignedDownload(message.imageKey);
@@ -512,7 +573,7 @@ export class ChatService {
       senderId: message.senderId,
       text: hidden ? null : message.body,
       image,
-      deleted: message.deletedAt !== null,
+      deleted: message.deletedAt !== null || !!message.hiddenAt,
       createdAt: message.createdAt,
     };
   }
@@ -601,7 +662,7 @@ export class ChatService {
   }
 
   private toLastMessage(message: Message): LastMessageDto {
-    const deleted = message.deletedAt !== null;
+    const deleted = message.deletedAt !== null || !!message.hiddenAt;
     return {
       id: message.id,
       senderId: message.senderId,

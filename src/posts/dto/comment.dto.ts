@@ -20,6 +20,10 @@ export class CommentDto {
   @ApiPropertyOptional()
   replyCount?: number;
 
+  /** `true` si un moderador lo ocultó: solo su autor lo sigue viendo. */
+  @ApiPropertyOptional()
+  hidden?: boolean;
+
   @ApiProperty()
   createdAt: Date;
 }

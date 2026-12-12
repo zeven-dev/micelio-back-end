@@ -13,6 +13,7 @@ function item(over: Partial<NotificationItem> = {}): NotificationItem {
     type: NotificationType.LIKE,
     postId: 'post-1',
     commentId: null,
+    refId: null,
     preview: null,
     dedupeKey: 'k',
     readAt: null,

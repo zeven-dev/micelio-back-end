@@ -6,6 +6,13 @@ formato. El objetivo: que cualquiera (humano o agente) entienda en qué punto va
 leer el historial de git.
 
 ```
+
+### 2026-12-12 — Admin etapa 2: reportes, moderación, baja definitiva y soporte (cierre de etapa, back-end)
+- **Listo:** migración `20261212171357_admin_stage2_reports_support`. `src/reports` (`POST /api/reports`: post, nota, comentario, usuario, mensaje; 1 por objetivo y reportero, 20/24 h), `src/support` (tickets del usuario, máx. 3 abiertos), `src/moderation` (cola `/api/admin/reports`, `resolve` con DISMISS/WARN/HIDE/SUSPEND/BAN, `support-grants`, bandeja `/api/admin/tickets`, `content/unhide`, `users/:id/ban|unban`, job `TeardownService`). Ocultar = `hiddenAt/hiddenReason` en `posts`, `comments`, `messages`, filtrado en feed, explore, búsqueda, perfil, notas, guardados, likes y comentarios; el autor ve `hidden`. Notificaciones de sistema (`REPORT_UPDATE`, `CONTENT_HIDDEN`, `MODERATION_WARNING`, `TICKET_REPLY`, `TICKET_CLOSED`; `actor: null`, `refId`). SUPPORT: tickets sin grant; cola solo con grant `REPORTS`; solo DISMISS/WARN; nunca ve copias de chat.
+- **Falta:** ámbitos `USERS`/`CONTENT`/`LIBRARY` del `SupportGrant` (el enum solo tiene `REPORTS`), métricas, bibliotecas en solo lectura, reportes de más tipos (market, grupos). El job de desmonte no usa lock distribuido (idempotente, pero con varias instancias puede repetir el borrado en S3).
+- **Necesito:** `TEARDOWN_DELAY_DAYS` (30) y `TEARDOWN_JOB_ENABLED` (true) en producción; correr `prisma migrate deploy`.
+- **Sigue:** web y app consumen el contrato (`npm run sync:api`); etapa 3 (vistas de chats ya existe solo-ADMIN).
+
 ### AAAA-MM-DD — <tarea o fase> (tarea | cierre de fase)
 - **Listo:** qué quedó funcionando y dónde (módulos, endpoints, migraciones).
 - **Falta:** qué quedó pendiente de esta tarea/fase y por qué.

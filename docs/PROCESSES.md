@@ -453,6 +453,13 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Tiempo real (decisión 2026-12-12): polling corto, no WebSocket.** *Por qué:* el producto no tiene sockets todavía; un gateway exige adaptador, handshake JWT propio y sticky sessions/Redis para escalar, y el polling reutiliza los guards y el JWT sin riesgo. Los clientes piden la primera página de mensajes cada 4 s con la conversación abierta (primer plano), la lista cada 15 s y `unread-count` cada 30 s y al enfocar. `message.sent` se emite en cada envío: es el gancho para un gateway/push posterior sin cambiar endpoints.
 - **Privacidad:** acceso por participante (404 si no); lectura ajena solo por `/api/admin/chat/*` (rol ADMIN, auditada como `CHAT_VIEWED`).
 
+### Reportes, moderación, baja definitiva y soporte (admin etapa 2)
+- **Qué:** `src/reports` (crear reporte), `src/support` (tickets), `src/moderation` (cola, acciones, grants, bandeja de staff, job de desmonte). Contrato en `API-CONTRACTS.md` ("Admin etapa 2").
+- **Permisos:** ADMIN todo. SUPPORT: tickets siempre (`/admin/tickets`, sin grant); cola `/admin/reports` solo con un `SupportGrant` REPORTS vigente (`SupportScopeGuard`, fail-closed) y solo DISMISS/WARN (`ModerationService.resolve` lo re-verifica). HIDE/SUSPEND/BAN, `unhide`, `ban/unban`, grants y reabrir tickets: solo ADMIN. La copia de un reporte de chat se omite para SUPPORT.
+- **Resolver:** se reclama el reporte (`UPDATE … WHERE status = OPEN`, 409 si ya no), se ejecuta la medida en el dominio dueño (`posts`/`chat`/`users`), se cierran los reportes hermanos del mismo objetivo, se avisa a cada reportero (sin detalle de la sanción) y al dueño (`CONTENT_HIDDEN`/`MODERATION_WARNING`), y se audita. Si la medida falla, el reporte vuelve a OPEN.
+- **Baja definitiva:** `BANNED` + `teardownAt` (+30 d). `TeardownService` (cada hora, `TEARDOWN_JOB_ENABLED`) borra S3 (`users/{id}/`), luego en una transacción el contenido y anonimiza; idempotente; `unban` solo antes del desmonte. *Por qué diferido:* poder revertir un error y no bloquear la petición.
+- **Ocultar:** nunca borra; todo listado de posts/comentarios filtra `hiddenAt` salvo para el autor.
+
 ### Manejo transversal de peticiones
 - **Módulos:** `src/common`, `src/main.ts`
 - **Qué:** `TransformInterceptor` envuelve las respuestas, `HttpExceptionFilter` normaliza los

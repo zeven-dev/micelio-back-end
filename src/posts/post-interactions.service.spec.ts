@@ -91,6 +91,12 @@ describe('PostInteractionsService', () => {
   });
 
   describe('likes', () => {
+    it('un post oculto por moderación no admite like de terceros (404)', async () => {
+      prisma.post.findUnique.mockResolvedValue({ ...POST_REF, hiddenAt: new Date() });
+      await expect(service.like(POST_ID, VIEWER)).rejects.toThrow('Publicación no encontrada');
+      expect(prisma.like.create).not.toHaveBeenCalled();
+    });
+
     it('da like y emite post.liked', async () => {
       const result = await service.like(POST_ID, VIEWER);
 

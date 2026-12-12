@@ -6,13 +6,18 @@ import {
   CommentDeletedEvent,
   CommentUpdatedEvent,
   DOMAIN_EVENTS,
+  ModerationNoticeEvent,
   PostDeletedEvent,
   PostLikedEvent,
   PostUnlikedEvent,
+  ReportResolvedEvent,
+  TicketClosedEvent,
+  TicketRepliedEvent,
   UserFollowedEvent,
   UserUnfollowedEvent,
 } from '../events/domain-events';
 import { NotificationsService, toPreview } from './notifications.service';
+import { SYSTEM_ACTOR_ID } from './system-notifications';
 
 /**
  * Traduce eventos de dominio en avisos. Todo handler captura sus errores: un fallo aquí nunca
@@ -128,6 +133,68 @@ export class NotificationsListener {
   @OnEvent(DOMAIN_EVENTS.POST_DELETED)
   onPostDeleted(event: PostDeletedEvent): Promise<void> {
     return this.safe('post.deleted', () => this.notifications.removeByPost(event.postId));
+  }
+
+  // Avisos de sistema (admin etapa 2): el actor es `SYSTEM_ACTOR_ID`; el cliente recibe `actor: null`.
+
+  @OnEvent(DOMAIN_EVENTS.REPORT_RESOLVED)
+  onReportResolved(event: ReportResolvedEvent): Promise<void> {
+    return this.safe('report.resolved', async () => {
+      await this.notifications.create({
+        recipientId: event.reporterId,
+        actorId: SYSTEM_ACTOR_ID,
+        type: NotificationType.REPORT_UPDATE,
+        refId: event.reportId,
+        dedupeKey: `report:${event.reportId}`,
+        // `ACTIONED` / `DISMISSED`: el cliente elige el texto; nunca se detalla la sanción.
+        preview: event.actioned ? 'ACTIONED' : 'DISMISSED',
+      });
+    });
+  }
+
+  @OnEvent(DOMAIN_EVENTS.MODERATION_NOTICE)
+  onModerationNotice(event: ModerationNoticeEvent): Promise<void> {
+    return this.safe('moderation.notice', async () => {
+      await this.notifications.create({
+        recipientId: event.recipientId,
+        actorId: SYSTEM_ACTOR_ID,
+        type:
+          event.kind === 'WARNING'
+            ? NotificationType.MODERATION_WARNING
+            : NotificationType.CONTENT_HIDDEN,
+        refId: event.reportId,
+        postId: event.postId,
+        dedupeKey: `moderation:${event.kind}:${event.reportId}`,
+        preview: event.message ? toPreview(event.message) : undefined,
+      });
+    });
+  }
+
+  @OnEvent(DOMAIN_EVENTS.TICKET_REPLIED)
+  onTicketReplied(event: TicketRepliedEvent): Promise<void> {
+    return this.safe('ticket.replied', async () => {
+      await this.notifications.create({
+        recipientId: event.userId,
+        actorId: SYSTEM_ACTOR_ID,
+        type: NotificationType.TICKET_REPLY,
+        refId: event.ticketId,
+        dedupeKey: `ticket_reply:${event.messageId}`,
+        preview: toPreview(event.preview),
+      });
+    });
+  }
+
+  @OnEvent(DOMAIN_EVENTS.TICKET_CLOSED)
+  onTicketClosed(event: TicketClosedEvent): Promise<void> {
+    return this.safe('ticket.closed', async () => {
+      await this.notifications.create({
+        recipientId: event.userId,
+        actorId: SYSTEM_ACTOR_ID,
+        type: NotificationType.TICKET_CLOSED,
+        refId: event.ticketId,
+        dedupeKey: `ticket_closed:${event.ticketId}:${Date.now()}`,
+      });
+    });
   }
 
   private async safe(eventName: string, handler: () => Promise<void>): Promise<void> {

@@ -232,6 +232,23 @@ export class AdminService {
     });
   }
 
+  /**
+   * Auditoría genérica para los módulos de la etapa 2 (reportes, soporte): toda acción que
+   * cambia algo deja una fila, con el tipo de objetivo que corresponda.
+   */
+  async recordAction(
+    actorId: string,
+    action: AdminAuditAction,
+    targetType: string,
+    targetId: string,
+    reason: string | null | undefined,
+    metadata: Prisma.InputJsonObject = {},
+  ): Promise<void> {
+    await this.prisma.adminAuditLog.create({
+      data: { actorId, action, targetType, targetId, reason: reason ?? null, metadata },
+    });
+  }
+
   private async audit(
     actorId: string,
     action: AdminAuditAction,

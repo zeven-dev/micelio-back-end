@@ -65,6 +65,15 @@ export class PostBlockResponseDto {
  * `kind: NOTE` los omite y trae `title`/`excerpt`/`cover`/`blocks` en su lugar — un cliente que
  * no conozca las notas debe ignorar los campos que no reconoce en vez de romperse.
  */
+/** Aviso de moderación: la publicación está oculta para los demás. */
+export class PostHiddenDto {
+  @ApiProperty()
+  at: Date;
+
+  @ApiProperty({ nullable: true, type: String })
+  reason: string | null;
+}
+
 export class PostResponseDto {
   @ApiProperty()
   id: string;
@@ -77,6 +86,10 @@ export class PostResponseDto {
 
   @ApiProperty({ nullable: true, type: String })
   description: string | null;
+
+  /** Presente solo si un moderador la ocultó: la ven su autor y los moderadores, nadie más. */
+  @ApiPropertyOptional({ type: () => PostHiddenDto })
+  hidden?: PostHiddenDto;
 
   @ApiProperty({ type: [String] })
   tags: string[];
