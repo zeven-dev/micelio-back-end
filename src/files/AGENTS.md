@@ -50,7 +50,7 @@ paso: sin fila en la base, nadie volvería a encontrarlo para limpiarlo.
   prefijo** los binarios del subárbol borrado. Va por evento porque `folders` no puede consultar
   `file_assets` y `files` ya lo importa (la dependencia inversa sería circular); y por prefijo
   porque cuando el listener corre las filas ya no existen. El esquema de keys vive en
-  `utils/library-key.util.ts` — este módulo las genera, así que es el único que las interpreta.
+  `src/storage/storage-keys.ts` (`libraryFileKey`, `libraryFolderPrefix`; ver `docs/STORAGE.md`).
   Un fallo de S3 se registra y no se propaga: la carpeta ya se borró.
 - Tipos nuevos → actualizar `FileType` (schema + migración), `ALLOWED_MIME_TYPES`,
   `MAX_SIZE_CONFIG_KEY` y `FILE_TYPE_LABEL` en `utils/file-type.util.ts`, la variable

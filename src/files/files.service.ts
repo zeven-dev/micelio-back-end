@@ -8,8 +8,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileType } from '@prisma/client';
-import { randomUUID } from 'crypto';
-import { extname } from 'path';
 import { isForeignKeyViolation } from '../common/utils/prisma-errors.util';
 import { FoldersService } from '../folders/folders.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -24,7 +22,7 @@ import {
   MAX_SIZE_CONFIG_KEY,
   resolveFileType,
 } from './utils/file-type.util';
-import { libraryFolderPrefix } from './utils/library-key.util';
+import { libraryFileKey, libraryFolderPrefix } from '../storage/storage-keys';
 
 /**
  * Lo mínimo que otro módulo necesita de un archivo de biblioteca para construir su propia
@@ -83,7 +81,7 @@ export class FilesService {
     const type = resolveFileType(dto.mimeType);
     this.assertWithinLimit(type, dto.size);
 
-    const key = `${libraryFolderPrefix(userId, folderId)}${randomUUID()}${extname(dto.originalName)}`;
+    const key = libraryFileKey(userId, folderId, dto.mimeType);
     const expiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
     const uploadUrl = await this.storageService.getSignedUploadUrl(key, dto.mimeType, expiresIn);
 

@@ -130,7 +130,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
 - **Pasos:** `GET/PATCH /me` operan sobre el propio usuario del token; el avatar sube **directo
   a S3** desde el cliente (ver "Subida directa a S3" abajo) — `presign` valida tipo/tamaño
   (`image/jpeg|png|webp`, tope propio `UPLOAD_MAX_AVATAR_MB`, 5 MB por defecto) y devuelve una
-  URL firmada de escritura con prefijo `avatars/{userId}/`; `PATCH /me/avatar` confirma con
+  URL firmada de escritura con prefijo `users/{userId}/profile/avatar/` (antes `avatars/{userId}/`); `PATCH /me/avatar` confirma con
   `HeadObject`, **revalida el tamaño real que reporta S3** (si se pasó, borra el objeto y
   responde `413`), actualiza `avatarKey` y borra la key anterior si existía;
   `GET /:username` busca por username y aplica visibilidad:
@@ -143,7 +143,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   `@OptionalAuth()` desde la decisión #10 de `PRODUCT.md` (perfiles públicos navegables por
   link); el resto de la API sigue exigiendo sesión.
 - **Portada (Fase 4.5):** mismo camino exacto del avatar (presign → `PUT` a S3 → confirm con
-  `HeadObject` y revalidación del tamaño real), con prefijo `banners/{userId}/` y tope propio
+  `HeadObject` y revalidación del tamaño real), con prefijo `users/{userId}/profile/banner/` (antes `banners/{userId}/`) y tope propio
   `UPLOAD_MAX_BANNER_MB` (10 MB). Los dos caminos ya no están escritos dos veces: viven en
   `presignProfileImage`/`confirmProfileImage` de `UsersService`, parametrizados por un
   `ProfileImageSpec` (prefijo, columna, clave de tope, etiqueta del mensaje de error) — tenerlos
@@ -273,8 +273,8 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   no por llamada directa porque `folders` no puede consultar `file_assets` (regla 7) y `files`
   ya importa a `folders` — la dependencia inversa sería circular. Se barre **por prefijo** y no
   por lista de keys porque, cuando el listener corre, las filas ya no existen: el prefijo es el
-  único rastro. El esquema de keys vive en `src/files/utils/library-key.util.ts`, que es el
-  módulo que las genera. Un fallo de S3 se registra y **no** se propaga: la carpeta ya se borró
+  único rastro. El esquema de keys vive en `src/storage/storage-keys.ts` (desde 2026-12-12;
+  antes `src/files/utils/library-key.util.ts`). Un fallo de S3 se registra y **no** se propaga: la carpeta ya se borró
   y el usuario ya recibió su `204`. Si el borrado se bloquea con `409`, no se emite nada.
 
 ### Borrado de archivos y carpetas con contenido publicado (Fase 2)

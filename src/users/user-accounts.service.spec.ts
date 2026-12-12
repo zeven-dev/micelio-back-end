@@ -27,6 +27,10 @@ describe('UserAccountsService', () => {
     };
     const storage = {
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example/a.png'),
+      getSignedDownload: jest.fn().mockResolvedValue({
+        url: 'https://signed.example/a.png',
+        expiresAt: new Date('2099-01-01'),
+      }),
     } as unknown as StorageService;
     service = new UserAccountsService(prisma as unknown as PrismaService, storage);
   });

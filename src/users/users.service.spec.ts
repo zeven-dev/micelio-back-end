@@ -70,6 +70,10 @@ describe('UsersService', () => {
     };
     storage = {
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example/avatar.png'),
+      getSignedDownload: jest.fn().mockResolvedValue({
+        url: 'https://signed.example/avatar.png',
+        expiresAt: new Date('2099-01-01'),
+      }),
       getSignedUploadUrl: jest.fn().mockResolvedValue('https://signed.example/upload'),
       headObject: jest.fn().mockResolvedValue({ size: 1024 }),
       delete: jest.fn().mockResolvedValue(undefined),
@@ -328,7 +332,7 @@ describe('UsersService', () => {
         size: 1024,
       });
 
-      expect(result.key.startsWith('avatars/user-1/')).toBe(true);
+      expect(result.key.startsWith('users/user-1/profile/avatar/')).toBe(true);
       expect(result.uploadUrl).toBe('https://signed.example/upload');
     });
   });
@@ -336,14 +340,14 @@ describe('UsersService', () => {
   describe('updateAvatar', () => {
     it('throws ForbiddenException when the key does not belong to the user', async () => {
       await expect(
-        usersService.updateAvatar('user-1', { key: 'avatars/other-user/x.png' }),
+        usersService.updateAvatar('user-1', { key: 'users/other-user/profile/avatar/x.png' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('throws NotFoundException when the object never reached S3', async () => {
       storage.headObject.mockResolvedValueOnce(null);
       await expect(
-        usersService.updateAvatar('user-1', { key: 'avatars/user-1/new.png' }),
+        usersService.updateAvatar('user-1', { key: 'users/user-1/profile/avatar/new.png' }),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -352,13 +356,16 @@ describe('UsersService', () => {
         ...baseUser,
         avatarKey: 'avatars/user-1/old.png',
       });
-      prisma.user.update.mockResolvedValue({ ...baseUser, avatarKey: 'avatars/user-1/new.png' });
+      prisma.user.update.mockResolvedValue({
+        ...baseUser,
+        avatarKey: 'users/user-1/profile/avatar/new.png',
+      });
 
-      await usersService.updateAvatar('user-1', { key: 'avatars/user-1/new.png' });
+      await usersService.updateAvatar('user-1', { key: 'users/user-1/profile/avatar/new.png' });
 
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-1' },
-        data: { avatarKey: 'avatars/user-1/new.png' },
+        data: { avatarKey: 'users/user-1/profile/avatar/new.png' },
       });
       expect(storage.delete).toHaveBeenCalledWith('avatars/user-1/old.png');
     });
@@ -369,10 +376,10 @@ describe('UsersService', () => {
       storage.headObject.mockResolvedValueOnce({ size: 10 * 1024 * 1024 });
 
       await expect(
-        usersService.updateAvatar('user-1', { key: 'avatars/user-1/big.png' }),
+        usersService.updateAvatar('user-1', { key: 'users/user-1/profile/avatar/big.png' }),
       ).rejects.toBeInstanceOf(PayloadTooLargeException);
 
-      expect(storage.delete).toHaveBeenCalledWith('avatars/user-1/big.png');
+      expect(storage.delete).toHaveBeenCalledWith('users/user-1/profile/avatar/big.png');
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
@@ -387,7 +394,7 @@ describe('UsersService', () => {
         size: 1024,
       });
 
-      expect(result.key).toMatch(/^banners\/user-1\//);
+      expect(result.key).toMatch(/^users\/user-1\/profile\/banner\//);
     });
 
     it('acepta un tamaño que el avatar rechazaría, porque su tope es propio', async () => {
@@ -409,7 +416,7 @@ describe('UsersService', () => {
 
     it('rechaza una key de otro usuario', async () => {
       await expect(
-        usersService.updateBanner('user-1', { key: 'banners/other-user/x.png' }),
+        usersService.updateBanner('user-1', { key: 'users/other-user/profile/banner/x.png' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
@@ -418,13 +425,16 @@ describe('UsersService', () => {
         ...baseUser,
         bannerKey: 'banners/user-1/old.png',
       });
-      prisma.user.update.mockResolvedValue({ ...baseUser, bannerKey: 'banners/user-1/new.png' });
+      prisma.user.update.mockResolvedValue({
+        ...baseUser,
+        bannerKey: 'users/user-1/profile/banner/new.png',
+      });
 
-      await usersService.updateBanner('user-1', { key: 'banners/user-1/new.png' });
+      await usersService.updateBanner('user-1', { key: 'users/user-1/profile/banner/new.png' });
 
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-1' },
-        data: { bannerKey: 'banners/user-1/new.png' },
+        data: { bannerKey: 'users/user-1/profile/banner/new.png' },
       });
       expect(storage.delete).toHaveBeenCalledWith('banners/user-1/old.png');
     });

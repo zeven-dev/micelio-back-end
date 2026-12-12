@@ -8,6 +8,7 @@ describe('FilesCleanupListener', () => {
   beforeEach(() => {
     storage = {
       getSignedDownloadUrl: jest.fn(),
+      getSignedDownload: jest.fn(),
       getSignedUploadUrl: jest.fn(),
       headObject: jest.fn(),
       delete: jest.fn(),

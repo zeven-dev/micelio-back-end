@@ -36,6 +36,12 @@ export default () => ({
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
     endpoint: process.env.AWS_S3_ENDPOINT || undefined,
     forcePathStyle: process.env.AWS_S3_FORCE_PATH_STYLE === 'true',
+    // TTL de las URLs de **subida** (PUT): corto, se usan una sola vez.
     signedUrlExpiresIn: parseInt(process.env.AWS_S3_SIGNED_URL_EXPIRES_IN ?? '300', 10),
+    // TTL de las URLs de **lectura** (GET): largo y por ventanas estables (ver S3StorageService).
+    downloadUrlExpiresIn: parseInt(process.env.AWS_S3_DOWNLOAD_URL_EXPIRES_IN ?? '21600', 10),
+    // Host con el que se firman las URLs que usan los clientes, si difiere del interno
+    // (p. ej. MinIO en `localhost` visto desde un teléfono en la LAN).
+    publicEndpoint: process.env.AWS_S3_PUBLIC_ENDPOINT || undefined,
   },
 });

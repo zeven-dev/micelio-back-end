@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { DOMAIN_EVENTS, FolderDeletedEvent } from '../events/domain-events';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.service';
-import { libraryFolderPrefix } from './utils/library-key.util';
+import { libraryFolderPrefix } from '../storage/storage-keys';
 
 /**
  * Limpieza de binarios huérfanos cuando se borra una carpeta (hueco abierto desde la Fase 1).

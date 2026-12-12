@@ -439,7 +439,7 @@ export class PostsService {
 
   /**
    * Home feed **v1** (Fase 3), exactamente como lo especifica `docs/API-CONTRACTS.md`:
-   * dos streams de candidatos —seguidos (S) y descubrimiento (D)—, `rankAt` = `createdAt` con
+   * dos streams de candidatos —seguidos **más el propio viewer** (S) y descubrimiento (D)—, `rankAt` = `createdAt` con
    * **+12 h a los favoritos** en S, orden `rankAt` desc con desempate `id` desc, y una mezcla
    * 4:1 (cada posición múltiplo de 5 viene de D). Determinista: mismo viewer y mismo cursor
    * dan la misma página. La afinidad (v2) llega en la Fase 5 y no cambia ni la respuesta ni el
@@ -463,7 +463,12 @@ export class PostsService {
     const publicFollowed = await this.usersService.filterPublicIds(followedIds);
     const visibleFollowed = new Set([...publicFollowed, ...mutualIds]);
     const favorites = favoriteIds.filter((id) => visibleFollowed.has(id));
-    const plain = [...visibleFollowed].filter((id) => !favorites.includes(id));
+    // Como en Instagram, lo que el viewer publica entra a su propio home (stream S, sin boost):
+    // así ve su publicación arriba apenas la crea, en vez de solo en su perfil.
+    const plain = [
+      viewerId,
+      ...[...visibleFollowed].filter((id) => id !== viewerId && !favorites.includes(id)),
+    ];
 
     // Descubrimiento: perfiles públicos que el viewer no sigue (ni él mismo).
     const discoveryIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
@@ -793,11 +798,10 @@ export class PostsService {
    * necesita `PostMediaResponseDto`. */
   private async buildAssetView(asset?: LibraryAssetRef): Promise<PostImageResponseDto | null> {
     if (!asset) return null;
-    const expiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
-    const url = await this.storageService.getSignedDownloadUrl(asset.key, expiresIn);
+    const { url, expiresAt } = await this.storageService.getSignedDownload(asset.key);
     return {
       url,
-      expiresAt: new Date(Date.now() + expiresIn * 1000),
+      expiresAt,
       width: asset.width,
       height: asset.height,
     };
@@ -807,14 +811,13 @@ export class PostsService {
     media: PostMedia,
     asset: LibraryAssetRef,
   ): Promise<PostMediaResponseDto> {
-    const expiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
-    const url = await this.storageService.getSignedDownloadUrl(asset.key, expiresIn);
+    const { url, expiresAt } = await this.storageService.getSignedDownload(asset.key);
     return {
       id: media.id,
       order: media.order,
       type: asset.type,
       url,
-      expiresAt: new Date(Date.now() + expiresIn * 1000),
+      expiresAt,
       // Las dimensiones son del archivo de biblioteca; lo que el cliente mande al publicar
       // manda por encima (útil si alguna vez recorta un medio al publicarlo).
       width: media.width ?? asset.width,

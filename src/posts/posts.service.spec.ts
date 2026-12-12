@@ -170,6 +170,10 @@ describe('PostsService', () => {
     };
     storage = {
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example/download'),
+      getSignedDownload: jest.fn().mockResolvedValue({
+        url: 'https://signed.example/download',
+        expiresAt: new Date('2099-01-01T06:00:00Z'),
+      }),
       getSignedUploadUrl: jest.fn(),
       headObject: jest.fn(),
       delete: jest.fn(),
@@ -289,7 +293,7 @@ describe('PostsService', () => {
 
       const post = await service.findOne('post-1', AUTHOR_ID);
 
-      expect(storage.getSignedDownloadUrl).toHaveBeenCalledWith('users/a/f/1.png', 300);
+      expect(storage.getSignedDownload).toHaveBeenCalledWith('users/a/f/1.png');
       expect(post.media![0]).toEqual(
         expect.objectContaining({
           type: FileType.IMAGE,
@@ -721,8 +725,24 @@ describe('PostsService', () => {
 
       expect(page.items).toEqual([]);
       expect(page.nextCursor).toBeNull();
-      // Sin autores visibles no se consulta la base por ese stream.
-      expect(prisma.post.findMany).not.toHaveBeenCalled();
+      // El privado no aporta: solo se consultan las publicaciones del propio viewer.
+      expect(prisma.post.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.post.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+      );
+    });
+
+    it('incluye las publicaciones propias del viewer (como Instagram)', async () => {
+      social.getFollowedIds.mockResolvedValue([]);
+      users.filterPublicIds.mockResolvedValue([]);
+      social.getMutualIds.mockResolvedValue([]);
+      users.findPublicUserIds.mockResolvedValue([]);
+
+      await service.getHomeFeed(VIEWER_ID, { limit: 5 });
+
+      expect(prisma.post.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { authorId: { in: [VIEWER_ID] } } }),
+      );
     });
 
     it('un seguido privado con follow mutuo sí entra', async () => {

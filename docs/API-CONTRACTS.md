@@ -32,7 +32,9 @@ commit — de lo contrario el contrato exportado queda desincronizado de esta pr
   `{ "items": [...], "nextCursor": string | null }`. `nextCursor: null` = no hay más. El cursor
   es opaco para el cliente (base64 de JSON interno); el cliente solo lo reenvía.
 - **URLs de medios**: siempre firmadas y con expiración (`url` + `expiresAt`); el cliente no
-  construye URLs de S3.
+  construye URLs de S3. Son **estables por ventana** (misma key → misma URL durante TTL/2) y
+  `expiresAt` queda siempre ≥ TTL/2 en el futuro; el cliente puede cachear la imagen por URL.
+  Detalle y configuración del bucket en `docs/STORAGE.md`.
 
 ## Formas de recursos
 
@@ -270,7 +272,8 @@ el bucket. Patrón idéntico en ambos recursos, dos pasos:
    - Valida propiedad de la carpeta (biblioteca), mimeType permitido y el tamaño declarado
      contra el tope configurado del tipo (`UPLOAD_MAX_*_MB`; en avatar además solo
      JPEG/PNG/WEBP, con su propio `UPLOAD_MAX_AVATAR_MB`), y genera la `key` (mismo prefijo que
-     siempre: `users/{userId}/folders/{folderId}/{uuid}.ext` y `avatars/{userId}/{uuid}.ext`).
+     siempre bajo el usuario: `users/{userId}/folders/{folderId}/{uuid}.ext` y
+     `users/{userId}/profile/{avatar|banner}/{uuid}.ext`; esquema en `docs/STORAGE.md`).
 2. **Upload** — el cliente hace `PUT <uploadUrl>` con el binario y el header
    `Content-Type` **exactamente igual** al `mimeType` declarado (la URL está firmada para ese
    content-type; si no coincide, S3 responde `403`). Este PUT va directo al bucket, sin pasar
@@ -503,10 +506,10 @@ ambas; los clientes no cambian.
 `ARCHITECTURE.md`). Respuesta: paginado estándar de `Post`. Si un stream no aporta nada en una
 página, su marca del cursor **se conserva** para no reiniciarlo en la siguiente.
 
-**Streams de candidatos** (siempre excluyen los posts del propio viewer y todo lo que no pase
-la regla de visibilidad de `social`):
+**Streams de candidatos** (excluyen todo lo que no pase la regla de visibilidad de `social`):
 
-- **Stream S (seguidos):** posts de usuarios que el viewer sigue.
+- **Stream S (seguidos):** posts de usuarios que el viewer sigue **y los del propio viewer**
+  (sin boost), para que lo recién publicado aparezca arriba como en Instagram (2026-12-12).
 - **Stream D (descubrimiento):** posts de perfiles **públicos** que el viewer **no** sigue.
 
 **Clave de orden `rankAt`** (por post, por viewer; orden `rankAt` desc, desempate `id` desc):

@@ -26,7 +26,7 @@ Cuenta de la aplicación e identidad social (Fase 0: registro con cédula/userna
 | role | enum `Role` @default(`USER`) | `USER \| ADMIN \| SUPPORT` (rol de **plataforma**: solo permisos); solo un ADMIN lo cambia (`PATCH /api/admin/users/:id/role`). `TEACHER` salió del enum el 2026-12-04 (ver "Etapa 1 del admin") |
 | bio | string? | editable vía `PATCH /api/users/me` |
 | avatarKey | string? | key en S3; se sube vía `PATCH /api/users/me/avatar` (multipart) |
-| bannerKey | string? | Fase 4.5 — portada de la cabecera de perfil; mismo camino presign + confirm que el avatar (`banners/{userId}/{uuid}.ext`), y `DELETE /api/users/me/banner` la quita |
+| bannerKey | string? | Fase 4.5 — portada de la cabecera de perfil; mismo camino presign + confirm que el avatar (`users/{userId}/profile/banner/{uuid}.ext`; las previas al 2026-12-12 en `banners/…`), y `DELETE /api/users/me/banner` la quita |
 | isPublic | boolean @default(`false`) | perfiles privados por defecto |
 | emailVerifiedAt | datetime? | 2026-12-04 — correo confirmado con código. Nulo = sin confirmar: `login` responde `403 EMAIL_NOT_VERIFIED`. Las filas anteriores quedan nulas a propósito (confirman en su próximo login) |
 | feedLayout | enum `FeedLayout` @default(`GRID`) | Fase 2 — ver "Ajustes de feed en User" |

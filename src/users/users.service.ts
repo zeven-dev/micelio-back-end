@@ -11,12 +11,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AccountType, FeedLayout, PostKind, Role, User } from '@prisma/client';
-import { randomUUID } from 'crypto';
 import { BYTES_PER_MB } from '../files/utils/file-type.util';
 import { PostsService } from '../posts/posts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SocialGraphInfo, SocialService } from '../social/social.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.service';
+import { ProfileImageKind, profileImageKey, profileImagePrefix } from '../storage/storage-keys';
 import { ConfirmAvatarDto } from './dto/confirm-avatar.dto';
 import { PresignAvatarDto } from './dto/presign-avatar.dto';
 import { PresignAvatarResponseDto } from './dto/presign-avatar-response.dto';
@@ -31,21 +31,21 @@ const PROFILE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
  * incluye el artículo ("El avatar", "La portada") — así los textos existentes no cambian.
  */
 interface ProfileImageSpec {
-  readonly prefix: string;
+  readonly kind: ProfileImageKind;
   readonly column: 'avatarKey' | 'bannerKey';
   readonly maxMbConfigKey: string;
   readonly label: string;
 }
 
 const AVATAR_IMAGE: ProfileImageSpec = {
-  prefix: 'avatars',
+  kind: 'avatar',
   column: 'avatarKey',
   maxMbConfigKey: 'uploads.maxAvatarMb',
   label: 'El avatar',
 };
 
 const BANNER_IMAGE: ProfileImageSpec = {
-  prefix: 'banners',
+  kind: 'banner',
   column: 'bannerKey',
   maxMbConfigKey: 'uploads.maxBannerMb',
   label: 'La portada',
@@ -289,9 +289,7 @@ export class UsersService {
       );
     }
 
-    const extension =
-      dto.mimeType === 'image/png' ? '.png' : dto.mimeType === 'image/webp' ? '.webp' : '.jpg';
-    const key = `${image.prefix}/${userId}/${randomUUID()}${extension}`;
+    const key = profileImageKey(userId, image.kind, dto.mimeType);
     const expiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
     const uploadUrl = await this.storageService.getSignedUploadUrl(key, dto.mimeType, expiresIn);
 
@@ -303,7 +301,7 @@ export class UsersService {
     userId: string,
     dto: ConfirmAvatarDto,
   ): Promise<MeView> {
-    const expectedPrefix = `${image.prefix}/${userId}/`;
+    const expectedPrefix = profileImagePrefix(userId, image.kind);
     if (!dto.key.startsWith(expectedPrefix)) {
       throw new ForbiddenException('La key subida no corresponde a este usuario');
     }

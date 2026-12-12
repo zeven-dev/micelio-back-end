@@ -41,4 +41,6 @@ export const envValidationSchema = Joi.object({
   AWS_S3_ENDPOINT: Joi.string().uri().optional().allow(''),
   AWS_S3_FORCE_PATH_STYLE: Joi.string().valid('true', 'false').default('false'),
   AWS_S3_SIGNED_URL_EXPIRES_IN: Joi.number().default(300),
+  AWS_S3_DOWNLOAD_URL_EXPIRES_IN: Joi.number().integer().min(600).max(604800).default(21600),
+  AWS_S3_PUBLIC_ENDPOINT: Joi.string().uri().optional().allow(''),
 });

@@ -18,6 +18,20 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Imágenes S3: home con lo propio, URLs estables y keys por usuario (tarea)
+- **Listo:** `getHomeFeed` mete al propio viewer en el stream S (lo publicado aparece en el home
+  al instante). Lectura con `StorageService.getSignedDownload` → `{url, expiresAt}`: TTL
+  `AWS_S3_DOWNLOAD_URL_EXPIRES_IN` (6 h) firmado por ventanas de TTL/2, así que la URL es
+  estable y cacheable (antes: URL nueva de 5 min en cada respuesta → re-descargas y `403`).
+  `AWS_S3_PUBLIC_ENDPOINT` opcional para MinIO con la app en teléfono. Keys centralizadas en
+  `src/storage/storage-keys.ts`, todo bajo `users/{userId}/` y extensión desde el `mimeType`.
+  Doc nueva `docs/STORAGE.md` (esquema, CORS, IAM, diagnóstico). Specs nuevos en `src/storage`.
+- **Falta:** no se probó contra un bucket real (sin acceso desde este entorno). Borrar
+  `users/{id}/` al cerrar una cuenta queda para el flujo de cierre de cuenta.
+- **Necesito:** que el bucket de producción tenga la CORS y la política IAM de `STORAGE.md` y
+  que `AWS_REGION` sea la región real del bucket.
+- **Sigue:** web y app invalidan el home al publicar (misma rama en sus repos).
+
 ### 2026-12-04 — Cuenta: verificación de correo y contraseñas (tarea, etapa 1 del flujo de usuario)
 - **Listo:** módulo `src/mail` (`MailService`: Brevo por HTTP, consola sin clave);
   `EmailCodesService` y tabla `email_codes` en `auth`; `User.emailVerifiedAt`. `register` ya no

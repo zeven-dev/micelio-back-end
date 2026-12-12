@@ -47,6 +47,10 @@ describe('FilesService', () => {
     folders = { findOneOrFail: jest.fn().mockResolvedValue({ id: 'folder-1', userId: 'user-1' }) };
     storage = {
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example/download'),
+      getSignedDownload: jest.fn().mockResolvedValue({
+        url: 'https://signed.example/download',
+        expiresAt: new Date('2099-01-01'),
+      }),
       getSignedUploadUrl: jest.fn().mockResolvedValue('https://signed.example/upload'),
       headObject: jest.fn().mockResolvedValue({ size: 1024 }),
       delete: jest.fn().mockResolvedValue(undefined),

@@ -22,7 +22,7 @@ otro módulo).
   de este endpoint, y también el `MulterModule` que había quedado registrado en el módulo).
 - `POST /api/users/me/banner/presign`, `PATCH /api/users/me/banner`,
   `DELETE /api/users/me/banner` (Fase 4.5) — portada de la cabecera de perfil. **Mismo camino
-  exacto** que el avatar, con prefijo `banners/{userId}/` y tope propio `UPLOAD_MAX_BANNER_MB`
+  exacto** que el avatar, con prefijo `users/{userId}/profile/banner/` (`docs/STORAGE.md`) y tope propio `UPLOAD_MAX_BANNER_MB`
   (10 MB). Los dos comparten implementación (`presignProfileImage`/`confirmProfileImage`
   parametrizados por un `ProfileImageSpec`): si agregas una tercera imagen de perfil, agrega una
   spec, no otra copia del camino. El `DELETE` es idempotente y deja `bannerUrl: null` — un perfil
