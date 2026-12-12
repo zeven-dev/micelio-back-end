@@ -75,7 +75,7 @@ sincronizadas.
 - **PostgreSQL** vía **Prisma ORM** (migraciones versionadas)
 - **JWT**: access token corto en memoria del cliente + refresh token (cookie httpOnly para web,
   body para móvil)
-- **AWS SDK v3** contra S3 (MinIO en desarrollo, ver `docker-compose.yml`)
+- **AWS SDK v3** contra S3 (bucket de AWS aparte en desarrollo, ver `docs/STORAGE.md`)
 - **Jest** para pruebas
 
 ## Mapa de módulos
@@ -110,7 +110,7 @@ en la Fase 11 (hoy solo tiene el endpoint de rol).
 ## Comandos
 
 ```bash
-docker compose up -d        # Postgres + MinIO locales
+docker compose up -d        # Postgres local (S3: bucket de dev en AWS)
 npm run prisma:migrate      # migraciones
 npm run start:dev           # API en http://localhost:3000/api
 npm run lint && npm run build && npm test

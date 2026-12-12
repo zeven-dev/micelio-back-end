@@ -223,6 +223,16 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   para `PUT` desde los orígenes de los clientes (infra, fuera de este repo) — ver
   `docs/API-CONTRACTS.md`.
 
+### Subida sin carpeta para publicar (2026-12-12)
+- **Qué hace:** `POST /api/files/presign` → `PUT` a S3 → `POST /api/files/confirm` crea un
+  `FileAsset` suelto (`folderId: null`, `ownerId` = usuario, key `users/{id}/uploads/…`). El
+  cliente pasa ese `id` a `POST /api/posts` como cualquier archivo de biblioteca.
+- **Dónde:** `FilesController.presignLoose`/`confirmLoose`, `FilesService.presign`/`confirm` con
+  `folderId = null`. Al borrar un post, `PostsService.remove` llama a
+  `FilesService.removeUnusedLoose`, que borra fila y objeto de los sueltos que ya nadie usa.
+- **Por qué:** decisión de Juan: publicar no debe obligar a crear ni elegir carpeta; la carpeta
+  es una opción, como en Instagram.
+
 ### Publicaciones y feed propio (Fase 2)
 - **Módulos:** `src/posts` (+ `src/users` y `src/files` por sus servicios públicos, `src/storage`)
 - **Disparadores:** `POST /api/posts`, `GET /api/posts/:id`, `PATCH /api/posts/:id`,

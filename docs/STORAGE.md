@@ -6,7 +6,8 @@ todo funcione. Código: `src/storage/` (única puerta al SDK de AWS) y `src/stor
 
 ## Flujo tipo Instagram
 
-1. **Subir a la biblioteca** — `POST /folders/:id/files/presign` → `PUT` directo del cliente al
+1. **Subir** — directo al publicar (`POST /files/presign` → `PUT` → `POST /files/confirm`, sin
+   carpeta) o a una carpeta si el usuario quiere (`POST /folders/:id/files/presign` → `PUT` directo del cliente al
    bucket con la URL firmada (5 min) → `POST /folders/:id/files/confirm` (el back hace
    `HeadObject`, revalida el peso real y recién ahí crea el `FileAsset`).
 2. **Publicar** — `POST /posts` con los `fileAssetId` de la biblioteca. No se copia ningún
@@ -21,6 +22,7 @@ Todo lo de un usuario cuelga de `users/{userId}/`:
 | Key | Qué es | Quién la genera |
 | --- | --- | --- |
 | `users/{userId}/folders/{folderId}/{uuid}.{ext}` | Archivo de biblioteca (lo usan posts y notas) | `files` |
+| `users/{userId}/uploads/{uuid}.{ext}` | Subido directo al publicar, **sin carpeta**; se borra con la publicación | `files` |
 | `users/{userId}/profile/avatar/{uuid}.{ext}` | Avatar | `users` |
 | `users/{userId}/profile/banner/{uuid}.{ext}` | Portada del perfil | `users` |
 
@@ -54,10 +56,16 @@ Todo lo de un usuario cuelga de `users/{userId}/`:
 | `AWS_REGION` | **Debe ser la región real del bucket.** Si no coincide, las URLs firmadas fallan (`SignatureDoesNotMatch`/`PermanentRedirect`). |
 | `AWS_S3_BUCKET` | Nombre del bucket. |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Usuario IAM con la política de abajo. Con credenciales temporales (rol), la URL muere cuando vence la sesión aunque el TTL sea mayor. |
-| `AWS_S3_ENDPOINT` / `AWS_S3_FORCE_PATH_STYLE` | Solo MinIO (local). En AWS: vacío y `false`. |
-| `AWS_S3_PUBLIC_ENDPOINT` | Solo MinIO + app en teléfono: IP LAN del equipo (`http://192.168.x.x:9000`). Una URL firmada para `localhost` no la alcanza el teléfono. |
+| `AWS_S3_ENDPOINT` / `AWS_S3_FORCE_PATH_STYLE` | Solo para un proveedor compatible con S3 que no sea AWS. En AWS: vacío y `false`. |
 | `AWS_S3_SIGNED_URL_EXPIRES_IN` | TTL de subida (PUT), 300 s. |
 | `AWS_S3_DOWNLOAD_URL_EXPIRES_IN` | TTL de lectura (GET), 21600 s; entre 600 y 604800. |
+
+## Desarrollo local
+
+No hay MinIO (se quitó el 2026-12-12): en local también se usa un bucket real de AWS, **aparte**
+del de producción (p. ej. `micelio-dev`), con la misma CORS e IAM de abajo. Así las URLs
+firmadas son de Amazon y el teléfono las alcanza igual que en producción. `docker compose up -d`
+solo levanta Postgres.
 
 ## Configuración del bucket (AWS, fuera de este repo)
 
@@ -101,6 +109,6 @@ sobre un objeto inexistente da `403` en vez de `404` y el confirm responde `500`
 | Web: la subida falla con error de red / CORS en consola | Falta la política CORS o el origen de la web no está en `AllowedOrigins`. |
 | `PUT` responde `403 SignatureDoesNotMatch` | El cliente no mandó `Content-Type` idéntico al `mimeType` del presign, o `AWS_REGION` no es la del bucket. |
 | Imágenes `403` al rato de abrir la app | URLs vencidas: revisar `AWS_S3_DOWNLOAD_URL_EXPIRES_IN` y si las credenciales son temporales. |
-| App en teléfono no sube ni ve imágenes (dev) | URLs con `localhost`: poner `AWS_S3_PUBLIC_ENDPOINT` con la IP LAN. |
+| App en teléfono no sube ni ve imágenes | URLs con `localhost`: el `.env` aún apunta a MinIO. Desde 2026-12-12 no hay MinIO: usa un bucket de AWS (`micelio-dev`). |
 | Imagen HEIC no se ve en la web | Chrome/Firefox no muestran HEIC; la app pide JPEG al picker. |
 | Lo publicado no aparece en el home | Corregido 2026-12-12: el home ahora incluye lo propio. |

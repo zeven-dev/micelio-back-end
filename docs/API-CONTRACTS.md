@@ -264,6 +264,9 @@ el bucket. Patrón idéntico en ambos recursos, dos pasos:
    - Biblioteca: `POST /api/folders/:folderId/files/presign`
      body `{ "originalName": "string", "mimeType": "string", "size": number }` →
      `{ "key": "string", "uploadUrl": "string", "expiresIn": number }`.
+   - **Sin carpeta** (2026-12-12, para publicar directo): `POST /api/files/presign` y
+     `POST /api/files/confirm`, mismos bodies y respuestas; key `users/{id}/uploads/…` y el
+     `File` resultante trae `folderId: null`. Sus `id` sirven igual en `POST /api/posts`.
    - Avatar: `POST /api/users/me/avatar/presign` body `{ "mimeType": "string", "size": number }`
      → misma forma de respuesta.
    - Banner (Fase 4.5): `POST /api/users/me/banner/presign`, **mismo body y misma respuesta que

@@ -4,8 +4,8 @@
 
 Backend de Micelio construido con [NestJS](https://nestjs.com/). Expone autenticación por
 correo/contraseña y un módulo de carpetas donde los usuarios pueden subir imágenes, videos y
-archivos de texto, almacenados en **Amazon S3** (o cualquier servicio compatible con S3, como
-MinIO en desarrollo local).
+archivos de texto, almacenados en **Amazon S3** (también en desarrollo, con un bucket aparte; ver
+[`docs/STORAGE.md`](docs/STORAGE.md)).
 
 ## Stack
 
@@ -35,7 +35,8 @@ prisma/
 ## Requisitos
 
 - Node.js 20+
-- Docker (para levantar Postgres y MinIO localmente)
+- Docker (para levantar Postgres localmente)
+- Un bucket S3 de desarrollo en AWS (`docs/STORAGE.md`)
 
 ## Puesta en marcha local
 
@@ -43,7 +44,7 @@ prisma/
 cp .env.example .env
 npm install
 
-# Levanta PostgreSQL y MinIO (S3-compatible) para desarrollo
+# Levanta PostgreSQL para desarrollo (S3: bucket de AWS en .env)
 docker compose up -d
 
 npm run prisma:migrate
@@ -59,9 +60,8 @@ El módulo `storage` define una interfaz `StorageService` (`upload`, `getSignedD
 `delete`) con una única implementación basada en el SDK de AWS S3. Los archivos **nunca se
 guardan en disco local**: se reciben en memoria (Multer) y se suben directamente al bucket.
 
-- **Desarrollo local**: `docker-compose.yml` levanta un contenedor de **MinIO** (S3-compatible)
-  y crea automáticamente el bucket `micelio-files`. Las variables `AWS_S3_ENDPOINT` y
-  `AWS_S3_FORCE_PATH_STYLE=true` en `.env.example` apuntan la app a ese MinIO local.
+- **Desarrollo local**: bucket real de AWS **aparte** del de producción (p. ej. `micelio-dev`).
+  MinIO se quitó el 2026-12-12: sus URLs con `localhost` no las alcanzaba el teléfono.
 - **Producción**: crea un bucket real en Amazon S3, genera credenciales de un usuario/rol IAM con
   permisos `s3:PutObject`, `s3:GetObject` y `s3:DeleteObject` sobre ese bucket, y configura:
   ```
@@ -72,10 +72,10 @@ guardan en disco local**: se reciben en memoria (Multer) y se suben directamente
   AWS_S3_ENDPOINT=        # vacío -> usa el endpoint real de AWS
   AWS_S3_FORCE_PATH_STYLE=false
   ```
-  No se requiere ningún otro cambio de código para pasar de MinIO a S3 real.
+  CORS, IAM y esquema de keys completos en `docs/STORAGE.md`.
 
 Las URLs de descarga/preview que devuelve la API son **URLs firmadas** (expiran a los
-`AWS_S3_SIGNED_URL_EXPIRES_IN` segundos configurados), por lo que el bucket puede permanecer
+`AWS_S3_DOWNLOAD_URL_EXPIRES_IN` segundos configurados), por lo que el bucket puede permanecer
 privado.
 
 ## Autenticación desde clientes móviles

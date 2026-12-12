@@ -4,6 +4,7 @@
 Estos archivos son la **biblioteca de publicaciones** del usuario.
 
 ## Contrato actual (subida directa a S3 desde Fase 0.5)
+
 - `POST /api/folders/:id/files/presign` — valida carpeta/mimeType/tamaño, devuelve
   `{ key, uploadUrl, expiresIn }`. El cliente hace `PUT uploadUrl` directo a S3 (fuera de este
   backend).
@@ -17,6 +18,7 @@ Estos archivos son la **biblioteca de publicaciones** del usuario.
 - Detalle completo de los dos pasos en `docs/API-CONTRACTS.md` ("Subida directa a S3").
 
 ## Límites de peso
+
 Configurables por entorno (`UPLOAD_MAX_IMAGE_MB`, `UPLOAD_MAX_VIDEO_MB`, `UPLOAD_MAX_AUDIO_MB`,
 `UPLOAD_MAX_TEXT_MB`), **nunca hardcodeados**. `utils/file-type.util.ts` solo mapea `FileType` →
 clave de configuración (`MAX_SIZE_CONFIG_KEY`); los valores los lee `FilesService.maxBytesFor()`
@@ -27,12 +29,13 @@ audio y video.
 Ya no hay tope de Multer que armar: desde la Fase 0.5 ningún binario pasa por la API.
 
 **El tamaño se valida dos veces, y la segunda es la que manda.** En `presign` el `size` del DTO
-es lo que el cliente *promete* subir; la URL prefirmada no impone tamaño, así que en `confirm`
+es lo que el cliente _promete_ subir; la URL prefirmada no impone tamaño, así que en `confirm`
 se vuelve a validar contra el `HeadObject` de S3 —el único dato real— y **ese** es el que se
 persiste en `FileAsset.size`. Un objeto que se pasa del límite se borra del bucket en el mismo
 paso: sin fila en la base, nadie volvería a encontrarlo para limpiarlo.
 
 ## Reglas del módulo
+
 - **El backend nunca recibe el binario**: ni a disco ni en memoria (se quitó `FileInterceptor`).
   Todo el peso del archivo va directo del cliente al bucket con la URL firmada.
 - Los adjuntos de chat NO usan este módulo ni `FileAsset` — serán `ChatAttachment` en el módulo
@@ -42,6 +45,10 @@ paso: sin fila en la base, nadie volvería a encontrarlo para limpiarlo.
   publicado no se puede borrar (`P2003` → `409` con mensaje claro). Si se borrara el binario
   antes, una publicación viva quedaría apuntando a un objeto inexistente. Decisión registrada en
   `docs/DATA-MODEL.md` (bloquear, no cascadear ni marcar).
+- **Carpeta opcional (2026-12-12):** `POST /files/presign` + `POST /files/confirm` suben sin
+  carpeta (`folderId` nulo, key `users/{id}/uploads/…`). La propiedad va por
+  `FileAsset.ownerId`. `removeUnusedLoose(ids, userId)` lo llama `posts` al borrar una
+  publicación: borra los sueltos que ya nadie usa (como Instagram).
 - **Servicios públicos para otros dominios (regla 7):** `findOwnedByUser(ids, userId)` (valida
   propiedad vía `FoldersService`; `404`/`403`) y `findManyByIds(ids)` (sin control de propiedad,
   para contenido ajeno ya autorizado por quien llama). Ambos devuelven también `width`/`height`.

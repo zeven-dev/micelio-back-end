@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   ConflictException,
   NotFoundException,
   PayloadTooLargeException,
@@ -188,6 +189,7 @@ describe('FilesService', () => {
     beforeEach(() => {
       prisma.fileAsset.findUnique.mockResolvedValue({
         id: 'file-1',
+        ownerId: 'user-1',
         folderId: 'folder-1',
         key: 'users/user-1/folders/folder-1/1.png',
       });
@@ -209,6 +211,44 @@ describe('FilesService', () => {
         ConflictException,
       );
       expect(storage.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('subida sin carpeta', () => {
+    it('firma bajo users/{id}/uploads/ sin pedir carpeta', async () => {
+      const result = await filesService.presign(null, 'user-1', {
+        originalName: 'foto.HEIC',
+        mimeType: 'image/jpeg',
+        size: 1024,
+      });
+      expect(result.key).toMatch(/^users\/user-1\/uploads\/[0-9a-f-]{36}\.jpg$/);
+      expect(folders.findOneOrFail).not.toHaveBeenCalled();
+    });
+
+    it('confirma con dueño y folderId nulo', async () => {
+      const file = await filesService.confirm(null, 'user-1', {
+        key: 'users/user-1/uploads/a.jpg',
+        originalName: 'a.jpg',
+        mimeType: 'image/jpeg',
+        size: 1024,
+      });
+      expect(prisma.fileAsset.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ ownerId: 'user-1', folderId: null }),
+        }),
+      );
+      expect(file.folderId).toBeNull();
+    });
+
+    it('rechaza una key suelta de otro usuario', async () => {
+      await expect(
+        filesService.confirm(null, 'user-1', {
+          key: 'users/otro/uploads/a.jpg',
+          originalName: 'a.jpg',
+          mimeType: 'image/jpeg',
+          size: 1024,
+        }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

@@ -401,8 +401,11 @@ export class PostsService {
    * en la numeración: el orden es lo que importa, no que los índices sean consecutivos.
    */
   async remove(id: string, authorId: string): Promise<void> {
-    await this.findOwnedOrFail(id, authorId);
+    const post = await this.findOwnedOrFail(id, authorId);
     await this.prisma.post.delete({ where: { id } });
+    // Como en Instagram: los archivos subidos directo al publicar (sin carpeta) se van con la
+    // publicación; los de la biblioteca se quedan.
+    await this.filesService.removeUnusedLoose(fileAssetIdsOf(post), authorId);
   }
 
   /**
@@ -855,4 +858,14 @@ function toBlockRows(blocks: NoteBlockInputDto[]) {
     fileAssetId: block.fileAssetId ?? null,
     caption: block.caption ?? null,
   }));
+}
+
+/** Todos los archivos que usa un post: medios, portada de nota e imágenes de sus bloques. */
+function fileAssetIdsOf(post: PostWithRelations): string[] {
+  const ids = [
+    ...post.media.map((item) => item.fileAssetId),
+    ...post.blocks.map((block) => block.fileAssetId),
+    post.coverFileAssetId,
+  ];
+  return [...new Set(ids.filter((id): id is string => id !== null))];
 }

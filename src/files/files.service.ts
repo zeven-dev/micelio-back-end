@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   PayloadTooLargeException,
 } from '@nestjs/common';
@@ -22,7 +23,12 @@ import {
   MAX_SIZE_CONFIG_KEY,
   resolveFileType,
 } from './utils/file-type.util';
-import { libraryFileKey, libraryFolderPrefix } from '../storage/storage-keys';
+import {
+  libraryFileKey,
+  libraryFolderPrefix,
+  looseFileKey,
+  looseUploadsPrefix,
+} from '../storage/storage-keys';
 
 /**
  * Lo mínimo que otro módulo necesita de un archivo de biblioteca para construir su propia
@@ -40,6 +46,8 @@ export interface LibraryAssetRef {
 
 @Injectable()
 export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly foldersService: FoldersService,
@@ -71,29 +79,46 @@ export class FilesService {
     return Promise.all(files.map((file) => this.toResponseDto(file)));
   }
 
+  /**
+   * Presign de una subida. Con `folderId` el archivo entra a esa carpeta; con `null` es un
+   * archivo **suelto** (`users/{id}/uploads/…`): lo que se sube directo al publicar, sin
+   * obligar a crear ni elegir carpeta.
+   */
   async presign(
-    folderId: string,
+    folderId: string | null,
     userId: string,
     dto: PresignFileDto,
   ): Promise<PresignResponseDto> {
-    await this.foldersService.findOneOrFail(folderId, userId);
+    if (folderId) await this.foldersService.findOneOrFail(folderId, userId);
 
     const type = resolveFileType(dto.mimeType);
     this.assertWithinLimit(type, dto.size);
 
-    const key = libraryFileKey(userId, folderId, dto.mimeType);
+    const key = folderId
+      ? libraryFileKey(userId, folderId, dto.mimeType)
+      : looseFileKey(userId, dto.mimeType);
     const expiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
     const uploadUrl = await this.storageService.getSignedUploadUrl(key, dto.mimeType, expiresIn);
 
     return { key, uploadUrl, expiresIn };
   }
 
-  async confirm(folderId: string, userId: string, dto: ConfirmFileDto): Promise<FileResponseDto> {
-    await this.foldersService.findOneOrFail(folderId, userId);
+  async confirm(
+    folderId: string | null,
+    userId: string,
+    dto: ConfirmFileDto,
+  ): Promise<FileResponseDto> {
+    if (folderId) await this.foldersService.findOneOrFail(folderId, userId);
 
-    const expectedPrefix = libraryFolderPrefix(userId, folderId);
+    const expectedPrefix = folderId
+      ? libraryFolderPrefix(userId, folderId)
+      : looseUploadsPrefix(userId);
     if (!dto.key.startsWith(expectedPrefix)) {
-      throw new ForbiddenException('La key subida no corresponde a esta carpeta');
+      throw new ForbiddenException(
+        folderId
+          ? 'La key subida no corresponde a esta carpeta'
+          : 'La key subida no corresponde a este usuario',
+      );
     }
 
     const type = resolveFileType(dto.mimeType);
@@ -119,6 +144,7 @@ export class FilesService {
 
     const created = await this.prisma.fileAsset.create({
       data: {
+        ownerId: userId,
         folderId,
         originalName: dto.originalName,
         key: dto.key,
@@ -137,14 +163,13 @@ export class FilesService {
   }
 
   async remove(id: string, userId: string): Promise<void> {
-    const file = await this.prisma.fileAsset.findUnique({
-      where: { id },
-      include: { folder: true },
-    });
+    const file = await this.prisma.fileAsset.findUnique({ where: { id } });
     if (!file) {
       throw new NotFoundException('Archivo no encontrado');
     }
-    await this.foldersService.findOneOrFail(file.folderId, userId);
+    if (file.ownerId !== userId) {
+      throw new ForbiddenException('No tienes acceso a este archivo');
+    }
 
     // La fila va primero: la FK `Restrict` de `post_media` puede frenar el borrado (el archivo
     // está en una publicación) y borrar el binario antes dejaría la publicación apuntando a un
@@ -163,23 +188,50 @@ export class FilesService {
   }
 
   /**
+   * Tras borrar una publicación: borra sus archivos **sueltos** (sin carpeta) que ya no use
+   * ninguna otra publicación o nota, como hace Instagram. Los que están en una carpeta son
+   * biblioteca del usuario y se quedan. Un fallo se registra y no se propaga: la publicación
+   * ya se borró.
+   */
+  async removeUnusedLoose(ids: string[], userId: string): Promise<void> {
+    if (ids.length === 0) return;
+    const loose = await this.prisma.fileAsset.findMany({
+      where: {
+        id: { in: ids },
+        ownerId: userId,
+        folderId: null,
+        posts: { none: {} },
+        postCovers: { none: {} },
+        blockImages: { none: {} },
+      },
+      select: { id: true, key: true },
+    });
+    for (const file of loose) {
+      try {
+        await this.prisma.fileAsset.delete({ where: { id: file.id } });
+        await this.storageService.delete(file.key);
+      } catch (error) {
+        this.logger.warn(`No se pudo borrar el archivo suelto ${file.key}: ${String(error)}`);
+      }
+    }
+  }
+
+  /**
    * Archivos de la biblioteca **del usuario**, para que otro módulo arme sus propios medios.
    * Falla si alguno no existe (`404`) o no es suyo (`403`, vía `FoldersService`).
    */
   async findOwnedByUser(ids: string[], userId: string): Promise<LibraryAssetRef[]> {
     const files = await this.prisma.fileAsset.findMany({
       where: { id: { in: ids } },
-      select: { id: true, type: true, key: true, width: true, height: true, folderId: true },
+      select: { id: true, type: true, key: true, width: true, height: true, ownerId: true },
     });
     if (files.length !== new Set(ids).size) {
       throw new NotFoundException('Alguno de los archivos no existe en tu biblioteca');
     }
-    // La propiedad se comprueba por carpeta, que es de `folders`: una consulta por carpeta
-    // distinta, no por archivo.
-    const folderIds = [...new Set(files.map((file) => file.folderId))];
-    await Promise.all(
-      folderIds.map((folderId) => this.foldersService.findOneOrFail(folderId, userId)),
-    );
+    // La propiedad va por `ownerId` (no por carpeta): un archivo suelto no tiene carpeta.
+    if (files.some((file) => file.ownerId !== userId)) {
+      throw new ForbiddenException('Alguno de los archivos no es tuyo');
+    }
 
     return files.map(({ id, type, key, width, height }) => ({ id, type, key, width, height }));
   }
@@ -198,7 +250,7 @@ export class FilesService {
 
   private async toResponseDto(file: {
     id: string;
-    folderId: string;
+    folderId: string | null;
     originalName: string;
     key: string;
     mimeType: string;

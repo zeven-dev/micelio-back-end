@@ -42,6 +42,22 @@ export class FilesController {
     return this.filesService.confirm(folderId, user.id, dto);
   }
 
+  /**
+   * Subida **sin carpeta** (2026-12-12): para publicar directo desde el teléfono o el equipo.
+   * Mismo flujo presign → PUT → confirm; el archivo queda suelto (`folderId: null`).
+   */
+  @Post('files/presign')
+  @ApiCreatedResponse({ type: PresignResponseDto })
+  presignLoose(@Body() dto: PresignFileDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.filesService.presign(null, user.id, dto);
+  }
+
+  @Post('files/confirm')
+  @ApiCreatedResponse({ type: FileResponseDto })
+  confirmLoose(@Body() dto: ConfirmFileDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.filesService.confirm(null, user.id, dto);
+  }
+
   @Delete('files/:id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.filesService.remove(id, user.id);

@@ -15,24 +15,15 @@ import { SignedDownload, StorageService } from './storage.service';
 
 @Injectable()
 export class S3StorageService implements StorageService {
-  /** Habla con el bucket desde el servidor (HEAD, DELETE, LIST). */
   private readonly client: S3Client;
-  /**
-   * Solo firma URLs para los clientes. Es el mismo que `client` salvo que exista
-   * `AWS_S3_PUBLIC_ENDPOINT`: la firma SigV4 incluye el host, así que una URL firmada para
-   * `localhost:9000` no sirve desde un teléfono aunque se le cambie el host a mano.
-   */
-  private readonly presignClient: S3Client;
   private readonly bucket: string;
   private readonly defaultExpiresIn: number;
   private readonly downloadExpiresIn: number;
 
   constructor(private readonly configService: ConfigService) {
     const endpoint = this.configService.get<string>('s3.endpoint');
-    const publicEndpoint = this.configService.get<string>('s3.publicEndpoint');
 
     this.client = this.createClient(endpoint);
-    this.presignClient = publicEndpoint ? this.createClient(publicEndpoint) : this.client;
     this.bucket = this.configService.get<string>('s3.bucket')!;
     this.defaultExpiresIn = this.configService.get<number>('s3.signedUrlExpiresIn') ?? 300;
     this.downloadExpiresIn = this.configService.get<number>('s3.downloadUrlExpiresIn') ?? 21600;
@@ -70,7 +61,7 @@ export class S3StorageService implements StorageService {
       // ventana: lo que se cachee en cualquier momento de ella sigue firmado al menos ese tiempo.
       ResponseCacheControl: `private, max-age=${Math.floor(windowMs / 1000)}, immutable`,
     });
-    const url = await getSignedUrl(this.presignClient, command, {
+    const url = await getSignedUrl(this.client, command, {
       expiresIn: this.downloadExpiresIn,
       signingDate,
     });
@@ -91,7 +82,7 @@ export class S3StorageService implements StorageService {
       Key: key,
       ContentType: contentType,
     });
-    return getSignedUrl(this.presignClient, command, {
+    return getSignedUrl(this.client, command, {
       expiresIn: expiresInSeconds ?? this.defaultExpiresIn,
     });
   }

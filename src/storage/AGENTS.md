@@ -15,10 +15,11 @@ prefijo es el único rastro de esos binarios. **Este módulo no sabe qué signif
 quién lo arma es el dominio dueño de esas keys.
 
 ## Reglas del módulo
+
 - Ningún otro módulo habla con el SDK de AWS directamente: siempre a través de
   `StorageService`.
-- MinIO en local / S3 real en producción se controla solo por variables de entorno
-  (`AWS_S3_ENDPOINT`, `AWS_S3_FORCE_PATH_STYLE`); no introducir ramas de código por entorno.
+- Dev y producción usan S3 real (buckets distintos) y se diferencian solo por variables de
+  entorno; no introducir ramas de código por entorno.
 - Las URLs de lectura siempre son firmadas y con expiración; el bucket permanece privado.
 - **Esquema de keys centralizado** (2026-12-12) en `storage-keys.ts`: todo bajo
   `users/{userId}/` (`folders/{folderId}/…` biblioteca, `profile/avatar/…`, `profile/banner/…`),
@@ -27,7 +28,7 @@ quién lo arma es el dominio dueño de esas keys.
   Esquema, legado (`avatars/`, `banners/`) y configuración del bucket: `docs/STORAGE.md`.
 - Lectura: `getSignedDownload(key)` → `{ url, expiresAt }`, TTL
   `AWS_S3_DOWNLOAD_URL_EXPIRES_IN` firmado por ventanas de TTL/2 (URL estable y cacheable).
-  `AWS_S3_PUBLIC_ENDPOINT` firma las URLs para los clientes con otro host (MinIO + teléfono).
+  Sin MinIO desde 2026-12-12: desarrollo usa un bucket de AWS aparte (`docs/STORAGE.md`).
 - El bucket necesita su propia política CORS (fuera de este repo) que permita `PUT` con header
   `Content-Type` desde los orígenes de la web y la app; sin eso, la subida directa del cliente
   falla en el navegador aunque el backend esté bien.

@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
  *
  * ```
  * users/{userId}/folders/{folderId}/{uuid}.{ext}   biblioteca (posts y notas la referencian)
+ * users/{userId}/uploads/{uuid}.{ext}              subido al publicar, sin carpeta
  * users/{userId}/profile/avatar/{uuid}.{ext}       avatar
  * users/{userId}/profile/banner/{uuid}.{ext}       portada del perfil
  * ```
@@ -52,6 +53,15 @@ export function libraryFolderPrefix(userId: string, folderId: string): string {
 
 export function libraryFileKey(userId: string, folderId: string, mimeType: string): string {
   return `${libraryFolderPrefix(userId, folderId)}${randomUUID()}${extensionFor(mimeType)}`;
+}
+
+/** Archivos subidos directo al publicar, sin carpeta (la carpeta es opcional). */
+export function looseUploadsPrefix(userId: string): string {
+  return `${userPrefix(userId)}uploads/`;
+}
+
+export function looseFileKey(userId: string, mimeType: string): string {
+  return `${looseUploadsPrefix(userId)}${randomUUID()}${extensionFor(mimeType)}`;
 }
 
 export function profileImagePrefix(userId: string, kind: ProfileImageKind): string {

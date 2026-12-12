@@ -18,6 +18,16 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ---
 
+### 2026-12-12 — Publicar sin carpeta y fuera MinIO (tarea)
+- **Listo:** `FileAsset.ownerId` + `folderId` opcional (migración
+  `20261212040057_file_owner_optional_folder`, con backfill). `POST /api/files/presign` y
+  `/files/confirm` suben sin carpeta (`users/{id}/uploads/…`); `findOwnedByUser` valida por
+  `ownerId`; borrar un post borra sus archivos sueltos sin otro uso. MinIO fuera de
+  `docker-compose.yml` y `.env.example`; `AWS_S3_PUBLIC_ENDPOINT` eliminado (ya no hace falta).
+- **Falta:** mover un archivo suelto a una carpeta (no hay endpoint; no lo pidió nadie aún).
+- **Necesito:** bucket de desarrollo en AWS (`micelio-dev`) con la CORS/IAM de `STORAGE.md`.
+- **Sigue:** web y app publican eligiendo el archivo del dispositivo, carpeta opcional.
+
 ### 2026-12-12 — Imágenes S3: home con lo propio, URLs estables y keys por usuario (tarea)
 - **Listo:** `getHomeFeed` mete al propio viewer en el stream S (lo publicado aparece en el home
   al instante). Lectura con `StorageService.getSignedDownload` → `{url, expiresAt}`: TTL

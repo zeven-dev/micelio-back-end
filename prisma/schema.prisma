@@ -125,6 +125,7 @@ model User {
   lastSeenAt             DateTime?
 
   folders    Folder[]
+  files      FileAsset[] @relation("FileOwner")
   posts      Post[]
   following  Follow[]    @relation("Following")
   followers  Follow[]    @relation("Followers")
@@ -220,7 +221,10 @@ model Folder {
 
 model FileAsset {
   id           String   @id @default(uuid())
-  folderId     String
+  // Dueño del archivo (2026-12-12). La carpeta es **opcional**: un archivo subido directo al
+  // publicar no está en ninguna (`folderId` nulo) y la propiedad ya no se puede deducir de ella.
+  ownerId      String
+  folderId     String?
   originalName String
   key          String   @unique
   mimeType     String
@@ -233,7 +237,8 @@ model FileAsset {
   height       Int?
   createdAt    DateTime @default(now())
 
-  folder      Folder      @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  owner       User        @relation("FileOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  folder      Folder?     @relation(fields: [folderId], references: [id], onDelete: Cascade)
   posts       PostMedia[]
   // Portada de una nota (Fase 4.6) y las imágenes de sus bloques `IMAGE`: mismo archivo de
   // biblioteca, `Restrict` como `PostMedia` (no se borra mientras esté en una nota publicada).
@@ -241,6 +246,7 @@ model FileAsset {
   blockImages PostBlock[]
 
   @@index([folderId])
+  @@index([ownerId])
   @@map("file_assets")
 }
 

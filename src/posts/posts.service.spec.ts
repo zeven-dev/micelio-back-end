@@ -108,7 +108,7 @@ describe('PostsService', () => {
     getMutualIds: jest.Mock;
   };
   let interactions: { getInteractionInfoFor: jest.Mock };
-  let files: { findOwnedByUser: jest.Mock; findManyByIds: jest.Mock };
+  let files: { findOwnedByUser: jest.Mock; findManyByIds: jest.Mock; removeUnusedLoose: jest.Mock };
   let storage: jest.Mocked<StorageService>;
   let events: { emit: jest.Mock };
 
@@ -157,6 +157,7 @@ describe('PostsService', () => {
       ),
     };
     files = {
+      removeUnusedLoose: jest.fn().mockResolvedValue(undefined),
       findOwnedByUser: jest
         .fn()
         .mockResolvedValue([
@@ -512,6 +513,8 @@ describe('PostsService', () => {
       prisma.post.findUnique.mockResolvedValue(postRow());
       await service.remove('post-1', AUTHOR_ID);
       expect(prisma.post.delete).toHaveBeenCalledWith({ where: { id: 'post-1' } });
+      // Los archivos sueltos (subidos al publicar) se van con la publicación.
+      expect(files.removeUnusedLoose).toHaveBeenCalledWith(['file-1'], AUTHOR_ID);
     });
 
     // Fase 4.6: el cuerpo de una nota es otro; `PATCH /api/posts/notes/:id` es su endpoint.

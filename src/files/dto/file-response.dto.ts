@@ -5,8 +5,9 @@ export class FileResponseDto {
   @ApiProperty()
   id: string;
 
-  @ApiProperty()
-  folderId: string;
+  /** Nulo si el archivo se subió directo al publicar, sin carpeta. */
+  @ApiProperty({ nullable: true, type: String })
+  folderId: string | null;
 
   @ApiProperty()
   originalName: string;

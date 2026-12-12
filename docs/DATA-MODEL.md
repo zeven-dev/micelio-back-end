@@ -174,7 +174,8 @@ materia prima de las publicaciones. **Nunca** se usa para adjuntos de chat (eso 
 | Campo | Tipo | Notas |
 | --- | --- | --- |
 | id | uuid PK | |
-| folderId | FK → Folder | cascade delete |
+| ownerId | FK → User | cascade delete. Dueño del archivo (2026-12-12; backfill desde la carpeta). La propiedad se valida por aquí, no por carpeta |
+| folderId | FK → Folder? | cascade delete. **Nulo = archivo suelto**: subido directo al publicar, sin carpeta (2026-12-12: la carpeta es opcional, decisión de Juan). Al borrar la publicación, sus archivos sueltos sin otro uso se borran (fila y S3) |
 | originalName | string | nombre original de subida |
 | key | string único | key en S3 |
 | mimeType | string | |

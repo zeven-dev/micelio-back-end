@@ -39,19 +39,6 @@ describe('S3StorageService.getSignedDownload', () => {
 
     expect(second.url).not.toBe(first.url);
   });
-
-  it('firma con el endpoint público cuando está configurado', async () => {
-    const service = buildService({
-      's3.endpoint': 'http://localhost:9000',
-      's3.publicEndpoint': 'http://192.168.1.20:9000',
-      's3.forcePathStyle': true,
-    });
-    const { url } = await service.getSignedDownload('k.jpg');
-    const upload = await service.getSignedUploadUrl('k.jpg', 'image/jpeg');
-
-    expect(url.startsWith('http://192.168.1.20:9000/micelio-files/k.jpg')).toBe(true);
-    expect(upload.startsWith('http://192.168.1.20:9000/micelio-files/k.jpg')).toBe(true);
-  });
 });
 
 describe('storage-keys', () => {
