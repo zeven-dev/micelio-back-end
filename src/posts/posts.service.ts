@@ -27,6 +27,9 @@ import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
 import { DOMAIN_EVENTS, PostCreatedEvent, PostDeletedEvent } from '../events/domain-events';
 import { FilesService, LibraryAssetRef } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { MAX_BOOST_MS, RANK_BATCH_SIZE, RANK_SCAN_LIMIT } from '../ranking/ranking.constants';
+import { computeRankAt, EngagementCounts, RankStream } from '../ranking/rank.util';
+import { RankingService } from '../ranking/ranking.service';
 import { SocialService } from '../social/social.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.service';
 import { CreateNoteDto, NoteBlockInputDto } from './dto/create-note.dto';
@@ -77,8 +80,8 @@ interface RankedPost {
   rankAt: Date;
 }
 
-/** Boost de 12 h a los favoritos en el stream de seguidos (v1 del algoritmo). */
-const FAVORITE_BOOST_MS = 12 * 60 * 60 * 1000;
+/** Calcula el `rankAt` de un lote de posts (afinidad, etiquetas y popularidad por lote). */
+type RankScorer = (posts: PostWithRelations[]) => Promise<RankedPost[]>;
 
 /** Una de cada 5 posiciones del home viene del stream de descubrimiento. */
 const DISCOVERY_EVERY = 5;
@@ -152,6 +155,8 @@ export class PostsService {
     private readonly configService: ConfigService,
     @Inject(STORAGE_SERVICE) private readonly storageService: StorageService,
     private readonly eventEmitter: EventEmitter2,
+    // Solo lectura de afinidades (`ranking` no importa `posts`: sin ciclo).
+    private readonly ranking: RankingService,
   ) {}
 
   /**
@@ -662,12 +667,13 @@ export class PostsService {
   }
 
   /**
-   * Home feed **v1** (Fase 3), exactamente como lo especifica `docs/API-CONTRACTS.md`:
-   * dos streams de candidatos —seguidos **más el propio viewer** (S) y descubrimiento (D)—, `rankAt` = `createdAt` con
-   * **+12 h a los favoritos** en S, orden `rankAt` desc con desempate `id` desc, y una mezcla
-   * 4:1 (cada posición múltiplo de 5 viene de D). Determinista: mismo viewer y mismo cursor
-   * dan la misma página. La afinidad (v2) llega en la Fase 5 y no cambia ni la respuesta ni el
-   * cursor.
+   * Home feed **v2** (Fase 5), como lo especifica `docs/API-CONTRACTS.md`: dos streams de
+   * candidatos —seguidos **más el propio viewer** (S) y descubrimiento (D)—, `rankAt` =
+   * `createdAt` + boosts (favorito +12 h en S; afinidad hacia el autor hasta 48 h; afinidad hacia
+   * las etiquetas hasta 24 h solo en D; popularidad hasta 24 h; total ≤ 96 h), orden `rankAt`
+   * desc con desempate `id` desc y mezcla 4:1 (cada posición múltiplo de 5 viene de D). Un solo
+   * `now` por petición: mismo estado y mismo cursor dan la misma página. El ranking solo
+   * **reordena** candidatos que ya pasaron los filtros de visibilidad.
    */
   async getHomeFeed(
     viewerId: string,
@@ -675,6 +681,7 @@ export class PostsService {
   ): Promise<CursorPage<PostResponseDto>> {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isHomeCursor) : null;
+    const now = new Date();
 
     const [followedIds, favoriteIds, mutualIds] = await Promise.all([
       this.socialService.getFollowedIds(viewerId),
@@ -690,27 +697,32 @@ export class PostsService {
       this.usersService.filterActiveUserIds(mutualIds),
     ]);
     const visibleFollowed = new Set([...publicFollowed, ...activeMutual]);
-    const favorites = favoriteIds.filter((id) => visibleFollowed.has(id));
+    const favorites = new Set(favoriteIds.filter((id) => visibleFollowed.has(id)));
     // Como en Instagram, lo que el viewer publica entra a su propio home (stream S, sin boost):
     // así ve su publicación arriba apenas la crea, en vez de solo en su perfil.
-    const plain = [
-      viewerId,
-      ...[...visibleFollowed].filter((id) => id !== viewerId && !favorites.includes(id)),
-    ];
+    const followingIds = [viewerId, ...[...visibleFollowed].filter((id) => id !== viewerId)];
 
     // Descubrimiento: perfiles públicos que el viewer no sigue (ni él mismo).
     const discoveryIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
 
-    // Privacidad por nota: una sola vez por página, la comparten los tres streams.
+    // Privacidad por nota: una sola vez por página, la comparten los dos streams.
     const visible = await this.access.visibleWhere(viewerId);
-    const [boosted, unboosted, discovery] = await Promise.all([
-      this.fetchRanked(favorites, FAVORITE_BOOST_MS, cursor?.s ?? null, limit, visible),
-      this.fetchRanked(plain, 0, cursor?.s ?? null, limit, visible),
-      this.fetchRanked(discoveryIds, 0, cursor?.d ?? null, limit, visible),
+    const [following, discovery] = await Promise.all([
+      this.collectRanked({
+        where: { authorId: { in: followingIds }, hiddenAt: null },
+        visible,
+        mark: cursor?.s ?? null,
+        limit,
+        score: this.buildScorer(viewerId, 'S', now, favorites),
+      }),
+      this.collectRanked({
+        where: { authorId: { in: discoveryIds }, hiddenAt: null },
+        visible,
+        mark: cursor?.d ?? null,
+        limit,
+        score: this.buildScorer(viewerId, 'D', now),
+      }),
     ]);
-
-    // S es la unión de favoritos (con boost) y no favoritos, reordenada por `rankAt`.
-    const following = [...boosted, ...unboosted].sort(compareRanked).slice(0, limit + 1);
 
     const items: RankedPost[] = [];
     let sIndex = 0;
@@ -756,46 +768,160 @@ export class PostsService {
   }
 
   /**
-   * Candidatos de un stream: posts de esos autores, más nuevos primero, reanudando después de
-   * la marca del cursor. `boostMs` desplaza el `rankAt` (los favoritos flotan 12 h), y por eso
-   * la marca se traduce a `createdAt` restándolo antes de comparar.
+   * Popularidad por lote: conteos de likes, comentarios (no ocultos) y guardados de **otras**
+   * personas (el autor no cuenta) para cada post. Una sola consulta; posts sin filas → ceros.
    */
-  private async fetchRanked(
-    authorIds: string[],
-    boostMs: number,
-    mark: [string, string] | null,
-    limit: number,
-    visible: Prisma.PostWhereInput,
-  ): Promise<RankedPost[]> {
-    if (authorIds.length === 0) return [];
+  async engagementByPostIds(postIds: string[]): Promise<Map<string, EngagementCounts>> {
+    const result = new Map<string, EngagementCounts>();
+    if (postIds.length === 0) return result;
+    const rows = await this.prisma.$queryRaw<
+      { postId: string; likes: number; comments: number; saves: number }[]
+    >`
+      SELECT p."id" AS "postId",
+        (SELECT COUNT(*)::int FROM "likes" l
+          WHERE l."postId" = p."id" AND l."userId" <> p."authorId") AS "likes",
+        (SELECT COUNT(*)::int FROM "comments" c
+          WHERE c."postId" = p."id" AND c."authorId" <> p."authorId" AND c."hiddenAt" IS NULL) AS "comments",
+        (SELECT COUNT(*)::int FROM "saved_posts" s
+          WHERE s."postId" = p."id" AND s."userId" <> p."authorId") AS "saves"
+      FROM "posts" p
+      WHERE p."id" = ANY(${postIds}::text[])`;
+    for (const row of rows) {
+      result.set(row.postId, {
+        likes: Number(row.likes),
+        comments: Number(row.comments),
+        saves: Number(row.saves),
+      });
+    }
+    return result;
+  }
 
-    const after = mark ? new Date(new Date(mark[0]).getTime() - boostMs) : null;
-    const posts = await this.prisma.post.findMany({
-      where: {
-        authorId: { in: authorIds },
-        hiddenAt: null,
-        ...(after && mark
-          ? { OR: [{ createdAt: { lt: after } }, { createdAt: after, id: { lt: mark[1] } }] }
-          : {}),
-        AND: [visible],
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      include: POST_INCLUDE,
-    });
+  /**
+   * Arma el calculador de `rankAt` de una petición. Afinidades y etiquetas se piden por lote y
+   * se recuerdan (cada autor/etiqueta se consulta una sola vez); la popularidad, por lote de
+   * posts. El stream `S` no usa etiquetas; el favorito solo existe en `S`.
+   */
+  private buildScorer(
+    viewerId: string,
+    stream: RankStream,
+    now: Date,
+    favorites: ReadonlySet<string> = new Set(),
+  ): RankScorer {
+    const authorAffinity = new Map<string, number>();
+    const authorsSeen = new Set<string>();
+    const tagAffinity = new Map<string, number>();
+    const tagsSeen = new Set<string>();
 
-    return posts.map((post) => ({
-      post,
-      rankAt: new Date(post.createdAt.getTime() + boostMs),
-    }));
+    return async (posts) => {
+      const newAuthors = [...new Set(posts.map((post) => post.authorId))].filter(
+        (id) => id !== viewerId && !authorsSeen.has(id),
+      );
+      const newTags =
+        stream === 'D'
+          ? [...new Set(posts.flatMap((post) => post.tags))].filter((tag) => !tagsSeen.has(tag))
+          : [];
+      const [authors, tags, engagement] = await Promise.all([
+        newAuthors.length > 0
+          ? this.ranking.getAuthorAffinities(viewerId, newAuthors, now)
+          : new Map<string, number>(),
+        newTags.length > 0
+          ? this.ranking.getTagAffinities(viewerId, newTags, now)
+          : new Map<string, number>(),
+        this.engagementByPostIds(posts.map((post) => post.id)),
+      ]);
+      for (const id of newAuthors) authorsSeen.add(id);
+      for (const tag of newTags) tagsSeen.add(tag);
+      for (const [id, value] of authors) authorAffinity.set(id, value);
+      for (const [tag, value] of tags) tagAffinity.set(tag, value);
+
+      return posts.map((post) => ({
+        post,
+        rankAt: computeRankAt({
+          createdAt: post.createdAt,
+          stream,
+          isFavorite: favorites.has(post.authorId),
+          effA: authorAffinity.get(post.authorId) ?? 0,
+          tagEffSum:
+            stream === 'D'
+              ? post.tags.reduce((sum, tag) => sum + (tagAffinity.get(tag) ?? 0), 0)
+              : 0,
+          engagement: engagement.get(post.id),
+        }),
+      }));
+    };
+  }
+
+  /**
+   * Recolector por lotes de un stream. Lee por `createdAt` desc / `id` desc (lotes de
+   * `RANK_BATCH_SIZE`, hasta `RANK_SCAN_LIMIT` filas), calcula `rankAt`, descarta lo que no sea
+   * **estrictamente** posterior a la marca `(rankAt, id)` y devuelve lo recolectado ordenado.
+   *
+   * Como `createdAt ≤ rankAt ≤ createdAt + 96 h`, solo pueden entrar posts con
+   * `createdAt ≤ marca.rankAt`, y todo lo no leído tiene `rankAt ≤ createdAtMínimoLeído + 96 h`.
+   * Parada: ya hay `limit + 1` ítems con `rankAt` por encima de esa cota (nada sin leer puede
+   * superarlos), o se agotaron las filas, o se llegó al tope de escaneo (límite conocido).
+   */
+  private async collectRanked(opts: {
+    where: Prisma.PostWhereInput;
+    visible: Prisma.PostWhereInput;
+    mark: [string, string] | null;
+    limit: number;
+    score: RankScorer;
+  }): Promise<RankedPost[]> {
+    const { where, visible, mark, limit, score } = opts;
+    const authors = (where.authorId as { in?: string[] } | undefined)?.in;
+    if (authors && authors.length === 0) return [];
+
+    const markRank = mark ? new Date(mark[0]) : null;
+    if (markRank && Number.isNaN(markRank.getTime())) {
+      throw new BadRequestException('Cursor inválido');
+    }
+    const kept: RankedPost[] = [];
+    let after: { createdAt: Date; id: string } | null = null;
+    let scanned = 0;
+
+    while (scanned < RANK_SCAN_LIMIT) {
+      const position: Prisma.PostWhereInput = after
+        ? {
+            OR: [
+              { createdAt: { lt: after.createdAt } },
+              { createdAt: after.createdAt, id: { lt: after.id } },
+            ],
+          }
+        : markRank
+          ? { createdAt: { lte: markRank } }
+          : {};
+      const batch: PostWithRelations[] = await this.prisma.post.findMany({
+        where: { ...where, AND: [visible, position] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: Math.min(RANK_BATCH_SIZE, RANK_SCAN_LIMIT - scanned),
+        include: POST_INCLUDE,
+      });
+      if (batch.length === 0) break;
+      scanned += batch.length;
+
+      for (const item of await score(batch)) {
+        if (!mark || isAfterMark(item, mark)) kept.push(item);
+      }
+
+      const last = batch[batch.length - 1];
+      after = { createdAt: last.createdAt, id: last.id };
+      if (batch.length < RANK_BATCH_SIZE) break;
+
+      const unreadCeiling = last.createdAt.getTime() + MAX_BOOST_MS;
+      const settled = kept.filter((item) => item.rankAt.getTime() > unreadCeiling).length;
+      if (settled >= limit + 1) break;
+    }
+
+    return kept.sort(compareRanked);
   }
 
   /**
    * Explore (`GET /api/explore`, Fase 9): publicaciones `MEDIA` de perfiles públicos activos que
-   * el viewer no sigue (y que no son suyas), más recientes primero (`createdAt` desc, `id` desc).
-   * v1 sin afinidad: el `rankAt` con afinidad llega con la Fase 5 (`docs/API-CONTRACTS.md`).
-   * *Límite conocido:* igual que el stream de descubrimiento del home, parte de la lista de ids
-   * de autores públicos (ver `UsersService.findPublicUserIds`).
+   * el viewer no sigue (y que no son suyas), ordenadas por `rankAt` del stream D (afinidad,
+   * etiquetas y popularidad sobre la fecha). *Límite conocido:* igual que el stream de
+   * descubrimiento del home, parte de la lista de ids de autores públicos (ver
+   * `UsersService.findPublicUserIds`) y escanea hasta `RANK_SCAN_LIMIT` filas por petición.
    */
   async explore(
     viewerId: string,
@@ -803,7 +929,7 @@ export class PostsService {
   ): Promise<CursorPage<PostResponseDto>> {
     const followedIds = await this.socialService.getFollowedIds(viewerId);
     const authorIds = await this.usersService.findPublicUserIds([viewerId, ...followedIds]);
-    return this.listRecent(
+    return this.listRanked(
       viewerId,
       { authorId: { in: authorIds }, kind: PostKind.MEDIA, media: { some: {} }, hiddenAt: null },
       query,
@@ -814,7 +940,7 @@ export class PostsService {
    * Búsqueda de publicaciones (`type=posts`, solo `MEDIA`: descripción y etiquetas) o notas
    * (`type=notes`: título, texto de los bloques y etiquetas). `#etiqueta` busca solo por esa
    * etiqueta. **Solo** entre autores que el viewer puede ver (`findVisibleAuthorIds`): públicos,
-   * follow mutuo y él mismo. Orden v1: más recientes primero.
+   * follow mutuo y él mismo. Orden v2: `rankAt` del stream D.
    */
   async search(
     viewerId: string,
@@ -850,48 +976,40 @@ export class PostsService {
         OR: [{ description: contains }, ...(tagMatch ? [{ tags: { has: tagMatch } }] : [])],
       };
     }
-    return this.listRecent(
+    return this.listRanked(
       viewerId,
       { authorId: { in: authorIds }, kind, hiddenAt: null, ...match },
       query,
     );
   }
 
-  /** Página keyset por `createdAt` desc, `id` desc sobre un `where` ya restringido por autor. */
-  private async listRecent(
+  /** Página por `rankAt` (stream D) sobre un `where` ya restringido por autor. */
+  private async listRanked(
     viewerId: string,
     where: Prisma.PostWhereInput,
     query: CursorPaginationDto,
   ): Promise<CursorPage<PostResponseDto>> {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? decodeCursor(query.cursor, isSavedCursor) : null;
+    const now = new Date();
     const visible = await this.access.visibleWhere(viewerId);
-    const posts = await this.prisma.post.findMany({
-      where: {
-        AND: [
-          where,
-          cursor
-            ? {
-                OR: [
-                  { createdAt: { lt: new Date(cursor.c) } },
-                  { createdAt: new Date(cursor.c), id: { lt: cursor.id } },
-                ],
-              }
-            : {},
-          visible,
-        ],
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      include: POST_INCLUDE,
+    const ranked = await this.collectRanked({
+      where,
+      visible,
+      mark: cursor ? [cursor.c, cursor.id] : null,
+      limit,
+      score: this.buildScorer(viewerId, 'D', now),
     });
-    const hasMore = posts.length > limit;
-    const page = hasMore ? posts.slice(0, limit) : posts;
+    const hasMore = ranked.length > limit;
+    const page = hasMore ? ranked.slice(0, limit) : ranked;
     const last = page[page.length - 1];
     return {
-      items: await this.toResponseList(page, viewerId),
+      items: await this.toResponseList(
+        page.map((item) => item.post),
+        viewerId,
+      ),
       nextCursor:
-        hasMore && last ? encodeCursor({ c: last.createdAt.toISOString(), id: last.id }) : null,
+        hasMore && last ? encodeCursor({ c: last.rankAt.toISOString(), id: last.post.id }) : null,
     };
   }
 
@@ -1257,7 +1375,15 @@ export class PostsService {
 /** Orden del home: `rankAt` desc, desempate por `id` desc. */
 function compareRanked(a: RankedPost, b: RankedPost): number {
   const byRank = b.rankAt.getTime() - a.rankAt.getTime();
-  return byRank !== 0 ? byRank : b.post.id.localeCompare(a.post.id);
+  if (byRank !== 0) return byRank;
+  return a.post.id === b.post.id ? 0 : a.post.id < b.post.id ? 1 : -1;
+}
+
+/** `true` si el ítem va **estrictamente después** de la marca `(rankAt, id)` en el orden del feed. */
+function isAfterMark(item: RankedPost, mark: [string, string]): boolean {
+  const markRank = new Date(mark[0]).getTime();
+  const rank = item.rankAt.getTime();
+  return rank < markRank || (rank === markRank && item.post.id < mark[1]);
 }
 
 function markOf(item: RankedPost): [string, string] {

@@ -44,3 +44,13 @@ export const DAY_MS = 24 * HOUR_MS;
 /** Tope del boost total (todas las señales juntas): un post nunca sube más de 96 h. */
 export const MAX_BOOST_HOURS = 96;
 export const MAX_BOOST_MS = MAX_BOOST_HOURS * HOUR_MS;
+
+/** Filas leídas por lote al recolectar candidatos ordenados por `createdAt`. */
+export const RANK_BATCH_SIZE = 100;
+
+/**
+ * Tope de filas que se escanean por stream y petición. Límite conocido: si un stream tiene más
+ * de este número de posts "entre" la marca y lo que debería subir por afinidad, lo que quede
+ * más allá no compite en esa página.
+ */
+export const RANK_SCAN_LIMIT = 1000;
