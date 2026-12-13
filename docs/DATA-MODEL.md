@@ -403,16 +403,28 @@ columnas nulas y una tabla hija. Alternativas descartadas y su porqué, en `ARCH
 solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` (una nota usa
 `PostBlock`). El `PATCH /api/posts/reorder` rechaza ids de notas.
 
-### Fase 5 — Afinidad y ranking (módulo `ranking`)
-- **UserAffinity**: `id, userId → User, targetUserId → User, score Float @default(0),
-  updatedAt`, único (userId, targetUserId). Afinidad de un usuario hacia otro, acumulada por
-  likes/comentarios/guardados/compartidos con pesos fijos y vida media de 90 días — señales,
-  pesos y fórmula de decaimiento exactos en `API-CONTRACTS.md` ("Afinidad y ranking").
-- **UserTagAffinity**: `id, userId → User, tag String, score Float @default(0), updatedAt`,
-  único (userId, tag). Afinidad hacia etiquetas.
-- Ambas tablas se escriben **solo** desde los listeners de eventos del módulo `ranking`;
-  ningún otro módulo las toca. *Por qué:* alimentan el feed v2, el explore y el orden de
-  búsqueda sin ML y sin jobs de mantenimiento.
+### Fase 5 — Afinidad y ranking (módulo `ranking`) — **implementado** (2026-12-13)
+- **UserAffinity** (`user_affinities`): `userId → User, targetUserId → User, score Float,
+  updatedAt`, PK compuesta (userId, targetUserId), FKs `onDelete: Cascade`. Afinidad de un
+  viewer hacia un autor, acumulada por like (+1), comentario (+2), guardado (+3), compartido
+  (+2) y **seguir (+5, solo esta tabla)**; los inversos restan (piso 0). Autointeracciones nunca
+  cuentan.
+- **UserTagAffinity** (`user_tag_affinities`): `userId → User, tag String, score Float,
+  updatedAt`, PK compuesta (userId, tag), FK cascade. Afinidad hacia etiquetas (likes,
+  comentarios, guardados, compartidos; no follows).
+- `score` es el valor **en el instante `updatedAt`**, no el actual. La lectura lo decae:
+  `eff = score × 0.5^(días desde updatedAt / 90)` (vida media 90 días; un `updatedAt` futuro
+  cuenta como 0 días). La escritura es un `INSERT … ON CONFLICT DO UPDATE` atómico que primero
+  decae y luego suma (`GREATEST(0, …)`), así que no hay lectura previa ni jobs de mantenimiento.
+- Se escriben **solo** desde `RankingService` (privado al módulo, vía `RankingListener`);
+  ningún otro módulo las toca ni salen por la API. *Por qué:* alimentan el feed v2, el
+  explore y el orden de búsqueda sin ML.
+- La migración `20261213120000_add_ranking_affinity` **rellena** ambas tablas con SQL desde los
+  likes, guardados, comentarios no ocultos y follows existentes (peso × 0.5^(edad/90), sin
+  autointeracciones ni posts en papelera, `updatedAt = now()`).
+- La **popularidad** del feed (likes + 2·comentarios + 3·guardados de otras personas) no tiene
+  tabla: se calcula por lote en `PostsService.engagementByPostIds` sobre `likes`,
+  `saved_posts` y `comments`.
 
 ### Fase 6 — Chat
 - **Conversation**: `id, createdAt` (1 a 1 inicialmente; grupos de chat: pregunta abierta).
@@ -485,6 +497,7 @@ solo de `MEDIA`; las notas se listan por `createdAt` descendente) y `PostMedia` 
 
 | Fecha | Cambio | Motivo |
 | --- | --- | --- |
+| 2026-12-13 | Feed v2: tablas `user_affinities` y `user_tag_affinities` (PK compuesta, cascade) con backfill SQL (migración `add_ranking_affinity`) | Fase 5: afinidad por interacciones y follows para el ranking del home, explore y búsqueda |
 | 2026-12-12 | Cierre del flujo de usuario: `PostVisibility` + `Post.visibility`/`deletedAt`, `PostAudience`, `Folder.deletedAt` (únicos de nombre pasan a índices parciales `WHERE deletedAt IS NULL`), `AccountStatus.CLOSED` + `User.deletionScheduledAt` (migración `flow_privacy_trash_closure`) | Privacidad por nota, papelera de 30 días y cierre de cuenta con gracia |
 | 2026-12-12 | Chat v1: `Conversation`, `ConversationParticipant`, `Message`, enum `ConversationStatus`, `AdminAuditAction.CHAT_VIEWED` (migración `add_chat`) | Fase 6, mensajes directos |
 | 2026-08-31 | Documento creado con el modelo actual (User, Folder, FileAsset) y el objetivo | Punto de partida de la documentación del proyecto |

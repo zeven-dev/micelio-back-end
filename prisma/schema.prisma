@@ -234,6 +234,10 @@ model User {
   messagesSent         Message[]
   postAudiences        PostAudience[]
 
+  affinitiesGiven      UserAffinity[]    @relation("AffinityViewer")
+  affinitiesReceived   UserAffinity[]    @relation("AffinityTarget")
+  tagAffinities        UserTagAffinity[]
+
   verifications        Verification[] @relation("VerificationUser")
   verificationsGranted Verification[] @relation("VerificationGrantedBy")
 
@@ -518,6 +522,36 @@ model Comment {
   // `postId` + `parentId` + orden `createdAt`. Un solo índice cubre ambas lecturas.
   @@index([postId, parentId, createdAt])
   @@map("comments")
+}
+
+/// Fase 5 (feed v2): afinidad de un viewer hacia un autor. `score` es el valor **al momento
+/// `updatedAt`**; la lectura lo decae (vida media 90 días). Solo la escribe el módulo `ranking`
+/// (upsert atómico) y nunca sale por la API.
+model UserAffinity {
+  userId       String
+  targetUserId String
+  score        Float
+  updatedAt    DateTime
+
+  user   User @relation("AffinityViewer", fields: [userId], references: [id], onDelete: Cascade)
+  target User @relation("AffinityTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@id([userId, targetUserId])
+  @@map("user_affinities")
+}
+
+/// Fase 5 (feed v2): afinidad de un viewer hacia una etiqueta. Mismo decaimiento y mismo dueño
+/// (`ranking`) que `UserAffinity`.
+model UserTagAffinity {
+  userId    String
+  tag       String
+  score     Float
+  updatedAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, tag])
+  @@map("user_tag_affinities")
 }
 
 /// Código de 6 dígitos enviado por correo (verificar correo o restablecer contraseña). Solo se
