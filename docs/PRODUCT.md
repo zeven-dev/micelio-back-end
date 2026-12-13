@@ -133,7 +133,10 @@ estar muy bien optimizada para móvil.
 - La sección de búsqueda (como la de Instagram) también muestra los ítems del market, filtrables
   por categoría.
 - **Explore:** antes de escribir, la sección muestra una cuadrícula de descubrimiento
-  personalizada por la afinidad de cada usuario (autores y etiquetas con los que interactúa).
+  personalizada por la afinidad de cada usuario (autores y etiquetas con los que interactúa),
+  también por la popularidad de cada publicación (likes, comentarios y guardados) y por los
+  seguimientos; la recencia siempre pesa: nada de más de ~4 días sube por encima de las
+  publicaciones nuevas.
   El orden de los resultados de búsqueda también usa esa afinidad.
 
 ### Grupos de profesores
