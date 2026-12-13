@@ -1,7 +1,7 @@
 # Módulo `search`
 
 **Responsabilidad:** `GET /api/search` (cuentas, publicaciones y notas) y `GET /api/explore`
-(Fase 9). Solo orquesta: la consulta de cuentas vive en `UsersService.searchUserMatches`/`searchUserIds` y las de
+(Fase 9). Solo orquesta: la consulta de cuentas vive en `UsersService.searchUserMatches` y las de
 contenido en `PostsService.search`/`explore` (regla 7: nada de Prisma de otros dominios aquí).
 
 ## Contrato actual
