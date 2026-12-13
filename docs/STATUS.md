@@ -9,7 +9,7 @@ leer el historial de git.
 
 ### 2026-12-13 — Fase 5: afinidad, popularidad y follows en el feed (cierre de fase, back-end)
 - **Listo:** migración `20261213120000_add_ranking_affinity` (tablas `user_affinities` y `user_tag_affinities`, FKs cascade, backfill SQL desde likes/guardados/comentarios no ocultos/follows con decaimiento 90 d, sin autointeracciones ni posts en papelera). `src/ranking` (constantes, `rank.util.ts` puro, `RankingService` de lectura, `AffinityWriter` con upsert atómico decay-then-add, `RankingListener` con `safe()`). `CommentCreatedEvent.tags`. `PostsService`: `engagementByPostIds`, recolector por lotes (`collectRanked`), `buildScorer`, home v2, explore y búsqueda de posts/notas con `rankAt` (cursor `c` = `rankAt`). `SearchService`: cuentas reordenadas por afinidad dentro del nivel textual (`UsersService.searchUserMatches`, pool de 200). Boost total ≤ 96 h. Specs con fechas fijas.
-- **Falta / límites conocidos:** tope de 1000 filas escaneadas por stream y petición (un stream gigante con muchos posts recientes sin afinidad puede dejar fuera algo muy antiguo con boost); la búsqueda de cuentas solo reordena las 200 primeras coincidencias de texto; `post.shared` no tiene productor (el listener está listo); `findPublicUserIds` sigue cargando todos los ids públicos para D/explore; las afinidades de cuentas borradas caen por cascada pero las de posts borrados/ocultos ya acumuladas no se restan.
+- **Falta / límites conocidos:** tope de 1000 filas escaneadas por stream y petición (un stream gigante con muchos posts recientes sin afinidad puede dejar fuera algo muy antiguo con boost; al llegar al tope se sigue emitiendo cursor —último ítem o última fila escaneada— para no cortar la paginación, a costa de poder saltarse ítems); la búsqueda de cuentas solo reordena las 200 primeras coincidencias de texto; `post.shared` no tiene productor (el listener está listo); `findPublicUserIds` sigue cargando todos los ids públicos para D/explore; las afinidades de cuentas borradas caen por cascada pero las de posts borrados/ocultos ya acumuladas no se restan.
 - **Necesito:** correr `npx prisma migrate deploy` en producción (crea tablas y rellena). Web y app: `npm run sync:api` (el contrato no cambia de forma; la semántica del cursor de explore/búsqueda sí: `c` = `rankAt`).
 - **Sigue:** C1/C2 en web y app (sync + STATUS/ROADMAP); si el home crece, materializar candidatos o denormalizar autores públicos; productor de `post.shared` al compartir por chat.
 
@@ -56,7 +56,7 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
 
 ### 2026-12-12 — Fase 9: búsqueda y explore (cierre de fase, back-end)
 - **Listo:** módulo `src/search/` con `GET /api/search?q&type=users|posts|notes` y
-  `GET /api/explore`. Cuentas: `UsersService.searchUserIds` (SQL con `User.searchText` + índice
+  `GET /api/explore`. Cuentas: `UsersService.searchUserMatches` (SQL con `User.searchText` + índice
   trigram; migración `20261212120000_add_user_search`, **requiere `pg_trgm`**). Publicaciones y
   notas: `PostsService.search`/`explore`, siempre restringidas a `UsersService.findVisibleAuthorIds`
   (públicos activos + follow mutuo + el propio viewer). Suspendidos, baneados y sin correo
@@ -68,7 +68,7 @@ de archivos; si una fase se cierra, la entrada de cierre resume la fase completa
   (límite conocido del home, ahora también de Explore/búsqueda). No existe "contenido oculto" ni
   privacidad por nota todavía: cuando lleguen (admin etapa 2, notas con audiencia) hay que
   sumarlos a `listRecent`/`findVisibleAuthorIds`.
-- **Límites conocidos (revisión Opus):** `searchUserIds` cuenta seguidores por fila antes del LIMIT (con `q` de 1–2 letras recorre casi todo); búsqueda de obra/notas distingue acentos.
+- **Límites conocidos (revisión Opus):** `searchUserMatches` cuenta seguidores por fila antes del LIMIT (con `q` de 1–2 letras recorre casi todo); búsqueda de obra/notas distingue acentos.
 - **Necesito:** correr `prisma migrate deploy`; el usuario de BD debe poder `CREATE EXTENSION
   pg_trgm` (en RDS es posible con rds_superuser; si no, crear la extensión a mano antes).
 - **Sigue:** clientes (web y app) consumen el contrato; después Notificaciones y Chat.

@@ -76,12 +76,23 @@ export interface TrashedPostRef {
 
 /** Un candidato del home con su clave de orden ya calculada para este viewer. */
 interface RankedPost {
-  post: PostWithRelations;
+  post: ScanPost;
   rankAt: Date;
 }
 
+/** Lo mínimo que el escaneo del feed lee de cada post; el `Post` completo se carga solo para la página. */
+const SCAN_SELECT = { id: true, createdAt: true, authorId: true, tags: true } as const;
+type ScanPost = Pick<Post, 'id' | 'createdAt' | 'authorId' | 'tags'>;
+
+/** Resultado de un recolector: ítems ordenados, si cortó por el tope y la última fila escaneada. */
+interface RankedCollection {
+  items: RankedPost[];
+  capped: boolean;
+  lastScanned: ScanPost | null;
+}
+
 /** Calcula el `rankAt` de un lote de posts (afinidad, etiquetas y popularidad por lote). */
-type RankScorer = (posts: PostWithRelations[]) => Promise<RankedPost[]>;
+type RankScorer = (posts: ScanPost[]) => Promise<RankedPost[]>;
 
 /** Una de cada 5 posiciones del home viene del stream de descubrimiento. */
 const DISCOVERY_EVERY = 5;
@@ -730,7 +741,7 @@ export class PostsService {
     for (let position = 1; position <= limit; position += 1) {
       const preferDiscovery = position % DISCOVERY_EVERY === 0;
       const takeFrom = (fromDiscovery: boolean) =>
-        fromDiscovery ? discovery[dIndex] : following[sIndex];
+        fromDiscovery ? discovery.items[dIndex] : following.items[sIndex];
 
       let fromDiscovery = preferDiscovery;
       let next = takeFrom(fromDiscovery);
@@ -746,25 +757,34 @@ export class PostsService {
       items.push(next);
     }
 
-    const lastS = sIndex > 0 ? following[sIndex - 1] : undefined;
-    const lastD = dIndex > 0 ? discovery[dIndex - 1] : undefined;
-    const hasMore = following.length > sIndex || discovery.length > dIndex;
-    const nextCursor = hasMore
-      ? encodeCursor({
-          // Si un stream no aportó nada en esta página, conserva su marca anterior para no
-          // reiniciarlo desde el principio en la siguiente.
-          s: lastS ? markOf(lastS) : (cursor?.s ?? null),
-          d: lastD ? markOf(lastD) : (cursor?.d ?? null),
-        } satisfies HomeCursor)
-      : null;
+    // Un stream tiene más si le quedan ítems sin consumir o si cortó por el tope de escaneo.
+    const sMore = following.items.length > sIndex || following.capped;
+    const dMore = discovery.items.length > dIndex || discovery.capped;
+    const nextCursor =
+      sMore || dMore
+        ? encodeCursor({
+            // Si un stream no aportó nada en esta página, conserva su marca anterior para no
+            // reiniciarlo desde el principio en la siguiente.
+            s: streamMark(following, sIndex, cursor?.s ?? null),
+            d: streamMark(discovery, dIndex, cursor?.d ?? null),
+          } satisfies HomeCursor)
+        : null;
 
     return {
-      items: await this.toResponseList(
-        items.map((item) => item.post),
-        viewerId,
-      ),
+      items: await this.toResponseList(await this.hydrate(items), viewerId),
       nextCursor,
     };
+  }
+
+  /** Carga el `Post` completo (medios y bloques) de los ítems de la página, en su mismo orden. */
+  private async hydrate(items: RankedPost[]): Promise<PostWithRelations[]> {
+    if (items.length === 0) return [];
+    const rows = await this.prisma.post.findMany({
+      where: { id: { in: items.map((item) => item.post.id) } },
+      include: POST_INCLUDE,
+    });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return items.flatMap((item) => byId.get(item.post.id) ?? []);
   }
 
   /**
@@ -860,6 +880,10 @@ export class PostsService {
    * `createdAt ≤ marca.rankAt`, y todo lo no leído tiene `rankAt ≤ createdAtMínimoLeído + 96 h`.
    * Parada: ya hay `limit + 1` ítems con `rankAt` por encima de esa cota (nada sin leer puede
    * superarlos), o se agotaron las filas, o se llegó al tope de escaneo (límite conocido).
+   *
+   * Se escanea con un `select` mínimo (`SCAN_SELECT`); el `Post` completo se carga después solo
+   * para la página (`hydrate`). Devuelve además `capped` (cortó por el tope: quedan filas sin
+   * leer) y `lastScanned`, para que quien pagina emita una marca aunque no haya `limit + 1`.
    */
   private async collectRanked(opts: {
     where: Prisma.PostWhereInput;
@@ -867,10 +891,10 @@ export class PostsService {
     mark: [string, string] | null;
     limit: number;
     score: RankScorer;
-  }): Promise<RankedPost[]> {
+  }): Promise<RankedCollection> {
     const { where, visible, mark, limit, score } = opts;
     const authors = (where.authorId as { in?: string[] } | undefined)?.in;
-    if (authors && authors.length === 0) return [];
+    if (authors && authors.length === 0) return { items: [], capped: false, lastScanned: null };
 
     const markRank = mark ? new Date(mark[0]) : null;
     if (markRank && Number.isNaN(markRank.getTime())) {
@@ -878,7 +902,9 @@ export class PostsService {
     }
     const kept: RankedPost[] = [];
     let after: { createdAt: Date; id: string } | null = null;
+    let lastScanned: ScanPost | null = null;
     let scanned = 0;
+    let capped = true;
 
     while (scanned < RANK_SCAN_LIMIT) {
       const position: Prisma.PostWhereInput = after
@@ -888,16 +914,23 @@ export class PostsService {
               { createdAt: after.createdAt, id: { lt: after.id } },
             ],
           }
-        : markRank
-          ? { createdAt: { lte: markRank } }
+        : mark && markRank
+          ? // `rankAt ≥ createdAt`: con `createdAt` igual al de la marca solo puede ir después si
+            // su `id` es menor (si `rankAt` es mayor, va antes). Así la marca siempre avanza.
+            {
+              OR: [{ createdAt: { lt: markRank } }, { createdAt: markRank, id: { lt: mark[1] } }],
+            }
           : {};
-      const batch: PostWithRelations[] = await this.prisma.post.findMany({
-        where: { ...where, AND: [visible, position] },
+      const batch: ScanPost[] = await this.prisma.post.findMany({
+        where: { AND: [where, visible, position] },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: Math.min(RANK_BATCH_SIZE, RANK_SCAN_LIMIT - scanned),
-        include: POST_INCLUDE,
+        select: SCAN_SELECT,
       });
-      if (batch.length === 0) break;
+      if (batch.length === 0) {
+        capped = false;
+        break;
+      }
       scanned += batch.length;
 
       for (const item of await score(batch)) {
@@ -906,14 +939,21 @@ export class PostsService {
 
       const last = batch[batch.length - 1];
       after = { createdAt: last.createdAt, id: last.id };
-      if (batch.length < RANK_BATCH_SIZE) break;
+      lastScanned = last;
+      if (batch.length < RANK_BATCH_SIZE) {
+        capped = false;
+        break;
+      }
 
       const unreadCeiling = last.createdAt.getTime() + MAX_BOOST_MS;
       const settled = kept.filter((item) => item.rankAt.getTime() > unreadCeiling).length;
-      if (settled >= limit + 1) break;
+      if (settled >= limit + 1) {
+        capped = false;
+        break;
+      }
     }
 
-    return kept.sort(compareRanked);
+    return { items: kept.sort(compareRanked), capped, lastScanned };
   }
 
   /**
@@ -1000,16 +1040,13 @@ export class PostsService {
       limit,
       score: this.buildScorer(viewerId, 'D', now),
     });
-    const hasMore = ranked.length > limit;
-    const page = hasMore ? ranked.slice(0, limit) : ranked;
-    const last = page[page.length - 1];
+    const hasMore = ranked.items.length > limit;
+    const page = hasMore ? ranked.items.slice(0, limit) : ranked.items;
+    // Si cortó por el tope de escaneo quedan filas sin leer: se emite marca aunque no haya más.
+    const mark = hasMore || ranked.capped ? streamMark(ranked, page.length, null) : null;
     return {
-      items: await this.toResponseList(
-        page.map((item) => item.post),
-        viewerId,
-      ),
-      nextCursor:
-        hasMore && last ? encodeCursor({ c: last.rankAt.toISOString(), id: last.post.id }) : null,
+      items: await this.toResponseList(await this.hydrate(page), viewerId),
+      nextCursor: mark ? encodeCursor({ c: mark[0], id: mark[1] }) : null,
     };
   }
 
@@ -1388,6 +1425,23 @@ function isAfterMark(item: RankedPost, mark: [string, string]): boolean {
 
 function markOf(item: RankedPost): [string, string] {
   return [item.rankAt.toISOString(), item.post.id];
+}
+
+/**
+ * Marca de reanudación de un stream tras consumir `consumed` de sus ítems: la del último
+ * consumido; si no consumió ninguno y no quedan ítems, pero cortó por el tope de escaneo, la de
+ * la última fila leída (`[createdAt, id]`, siempre avanza); si no, conserva la `previous`.
+ */
+function streamMark(
+  collection: RankedCollection,
+  consumed: number,
+  previous: [string, string] | null,
+): [string, string] | null {
+  if (consumed > 0) return markOf(collection.items[consumed - 1]);
+  if (collection.items.length === 0 && collection.capped && collection.lastScanned) {
+    return [collection.lastScanned.createdAt.toISOString(), collection.lastScanned.id];
+  }
+  return previous;
 }
 
 /** Filas de `post_media` a partir del arreglo del cliente: el índice **es** el orden. */

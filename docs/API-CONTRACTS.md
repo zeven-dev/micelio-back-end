@@ -587,7 +587,12 @@ página, su marca del cursor **se conserva** para no reiniciarlo en la siguiente
   `createdAt` desc en lotes de 100, se calcula `rankAt`, se descartan los que no sean
   estrictamente posteriores a la marca del cursor y se para cuando hay `limit + 1` ítems con
   `rankAt` por encima de `createdAtMínimoLeído + 96 h` (nada sin leer puede superarlos) o se
-  agotan las filas. **Límite conocido:** tope de 1000 filas escaneadas por stream y petición.
+  agotan las filas. **Límite conocido:** tope de 1000 filas escaneadas por stream y petición. Si el
+  tope corta el escaneo (quedan filas sin leer) y el stream aporta `≤ limit` ítems, igual se
+  emite marca para ese stream (y `nextCursor` no es `null`): la del último ítem aportado o, si no
+  hubo ninguno, `[createdAt ISO, id]` de la última fila escaneada, que siempre avanza. Así la
+  paginación no termina antes de tiempo; a cambio, puede saltarse ítems con boost que quedaron
+  sin leer. Mismo comportamiento en `GET /api/explore` y `GET /api/search` (`nextCursor`).
 
 **Mezcla:** página de `limit` (default 20). Se llena por posiciones 1..limit: cada posición
 múltiplo de 5 (5, 10, 15, 20) toma el siguiente de **D**; el resto toman el siguiente de
@@ -599,7 +604,9 @@ la página sale corta y `nextCursor: null`.
 después de su marca (`<` sobre la clave compuesta). Como en v2 la afinidad y la popularidad
 pueden cambiar entre páginas (si el usuario interactúa mientras navega), un post puede
 repetirse entre páginas: **los clientes deben deduplicar por `id` al concatenar páginas**
-(obligatorio). En un estado estable no hay repeticiones ni huecos.
+(obligatorio). Sin interacciones del usuario entre páginas y sin llegar al tope de escaneo no hay
+huecos; el decaimiento de la afinidad entre peticiones puede repetir un ítem (los clientes
+deduplican por `id`); llegar al tope de escaneo puede saltarse ítems.
 
 **Queda fuera a propósito (no implementar por iniciativa propia):** registro de "ya visto" y
 ML. Cualquier evolución la decide el dueño del producto y se especifica aquí primero. (El

@@ -715,6 +715,13 @@ describe('PostsService', () => {
     });
   });
 
+  /** `where` de cada lectura de escaneo del feed (las de hidratación llevan `id`, no `select`). */
+  function scanWheres() {
+    return prisma.post.findMany.mock.calls
+      .filter(([args]) => args.select)
+      .map(([args]) => args.where);
+  }
+
   // El algoritmo del home está especificado al detalle en `docs/API-CONTRACTS.md`: estas
   // pruebas son la traducción literal de esa especificación (v2: afinidad + popularidad).
   describe('home feed v2', () => {
@@ -730,15 +737,21 @@ describe('PostsService', () => {
     function fakeDb(rows: ReturnType<typeof postRow>[]) {
       prisma.post.findMany.mockImplementation(
         async (args: {
-          where: { authorId: { in: string[] }; AND: Record<string, unknown>[] };
+          where: { id?: { in: string[] }; AND?: Record<string, unknown>[] };
           take: number;
         }) => {
-          const position = args.where.AND[1] as {
+          // Hidratación de la página: `where: { id: { in } }`.
+          if (args.where.id) {
+            return rows.filter((row) => args.where.id!.in.includes(row.id as string));
+          }
+          const and = args.where.AND!;
+          const authorIn = (and[0] as { authorId: { in: string[] } }).authorId.in;
+          const position = and[2] as {
             createdAt?: { lte: Date };
             OR?: [{ createdAt: { lt: Date } }, { createdAt: Date; id: { lt: string } }];
           };
           return rows
-            .filter((row) => args.where.authorId.in.includes(row.authorId as string))
+            .filter((row) => authorIn.includes(row.authorId as string))
             .filter((row) => {
               const created = row.createdAt as Date;
               if (position.createdAt) return created <= position.createdAt.lte;
@@ -863,11 +876,7 @@ describe('PostsService', () => {
       expect(page.nextCursor).toBeNull();
       // El privado no aporta: solo se consultan las publicaciones del propio viewer.
       expect(prisma.post.findMany).toHaveBeenCalledTimes(1);
-      expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] }, hiddenAt: null }),
-        }),
-      );
+      expect(scanWheres()[0].AND[0]).toEqual({ authorId: { in: [VIEWER_ID] }, hiddenAt: null });
     });
 
     it('el ranking no abre candidatos: toda lectura lleva visibleWhere y hiddenAt nulo', async () => {
@@ -878,10 +887,10 @@ describe('PostsService', () => {
 
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
-      expect(prisma.post.findMany).toHaveBeenCalledTimes(2);
-      for (const [args] of prisma.post.findMany.mock.calls) {
-        expect(args.where.hiddenAt).toBeNull();
-        expect(args.where.AND[0]).toEqual(VISIBLE);
+      expect(scanWheres()).toHaveLength(2);
+      for (const where of scanWheres()) {
+        expect(where.AND[0].hiddenAt).toBeNull();
+        expect(where.AND[1]).toEqual(VISIBLE);
       }
     });
 
@@ -893,11 +902,7 @@ describe('PostsService', () => {
 
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
-      expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] }, hiddenAt: null }),
-        }),
-      );
+      expect(scanWheres()[0].AND[0]).toEqual({ authorId: { in: [VIEWER_ID] }, hiddenAt: null });
     });
 
     it('un seguido privado con follow mutuo sí entra', async () => {
@@ -938,10 +943,11 @@ describe('PostsService', () => {
       await service.getHomeFeed(VIEWER_ID, { cursor: first.nextCursor!, limit: 1 });
 
       const call = (author: string) =>
-        prisma.post.findMany.mock.calls.find((c) => c[0].where.authorId.in.includes(author))![0]
-          .where.AND[1];
+        scanWheres().find((where) => where.AND[0].authorId.in.includes(author))!.AND[2];
       // Seguidos reanuda tras `s1` (marca por `rankAt`); descubrimiento no aportó nada: sin marca.
-      expect(call('seguido').createdAt.lte).toEqual(new Date(base.getTime() - 1 * HOUR));
+      const after = new Date(base.getTime() - 1 * HOUR);
+      expect(call('seguido').OR[0]).toEqual({ createdAt: { lt: after } });
+      expect(call('seguido').OR[1]).toEqual({ createdAt: after, id: { lt: 's1' } });
       expect(call('ajeno')).toEqual({});
     });
 
@@ -996,8 +1002,37 @@ describe('PostsService', () => {
 
       // 100 filas ya cubren >21 ítems 96 h por encima de lo no leído (edad 100 h − 96 h = 4 h)?
       // No: solo 3 → pide el segundo lote; con 200 filas (edad 200 h) ya hay 100 > 21.
-      expect(prisma.post.findMany).toHaveBeenCalledTimes(2);
+      expect(scanWheres()).toHaveLength(2);
       expect(page.items).toHaveLength(20);
+    });
+
+    it('recolector: cortado por el tope con ≤ limit ítems, sigue emitiendo cursor y avanza', async () => {
+      follow(['seguido', 'afin']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
+      // 1200 posts de `afin` (createdAt −60 h, rankAt −20 h: boost de 40 h) que van **antes** de la
+      // marca pero con `createdAt` por debajo de ella, y 3 de `seguido` realmente posteriores
+      // (−70 h). Las primeras 1000 filas escaneadas se descartan: sin cursor se perdería el resto.
+      const rows = [
+        ...Array.from({ length: 1200 }, (_, n) =>
+          feedPost(`a${String(n).padStart(4, '0')}`, 'afin', 60),
+        ),
+        ...[1, 2, 3].map((n) => feedPost(`s${n}`, 'seguido', 70)),
+      ];
+      fakeDb(rows);
+      const mark = [new Date(base.getTime() - 30 * HOUR).toISOString(), 'zzz'];
+      const cursor = Buffer.from(JSON.stringify({ s: mark, d: null })).toString('base64url');
+
+      const first = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor });
+      expect(first.items).toEqual([]);
+      expect(first.nextCursor).not.toBeNull();
+      const firstMark = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString()).s;
+      // Marca = última fila escaneada (la 1000ª por id desc), distinta de la de entrada.
+      expect(firstMark).toEqual([new Date(base.getTime() - 60 * HOUR).toISOString(), 'a0200']);
+
+      const second = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor: first.nextCursor! });
+      expect(second.items.map((item) => item.id).sort()).toEqual(['s1', 's2', 's3']);
+      expect(second.nextCursor).toBeNull();
     });
 
     it('recolector: nunca escanea más de 1000 filas por stream (tope documentado)', async () => {
@@ -1008,7 +1043,7 @@ describe('PostsService', () => {
 
       await service.getHomeFeed(VIEWER_ID, { limit: 20 });
 
-      expect(prisma.post.findMany).toHaveBeenCalledTimes(10);
+      expect(scanWheres()).toHaveLength(10);
     });
   });
 
@@ -1056,14 +1091,14 @@ describe('PostsService', () => {
       await service.explore(VIEWER_ID, {});
 
       expect(users.findPublicUserIds).toHaveBeenCalledWith([VIEWER_ID, 'seguido']);
-      const where = prisma.post.findMany.mock.calls[0][0].where;
-      expect(where).toMatchObject({
+      const where = scanWheres()[0];
+      expect(where.AND[0]).toMatchObject({
         authorId: { in: ['ajeno'] },
         kind: 'MEDIA',
         media: { some: {} },
         hiddenAt: null,
       });
-      expect(where.AND[0]).toEqual(VISIBLE);
+      expect(where.AND[1]).toEqual(VISIBLE);
     });
 
     it('explore ordena por rankAt: afinidad y popularidad pesan sobre la fecha', async () => {
@@ -1097,8 +1132,8 @@ describe('PostsService', () => {
       expect(first.nextCursor).not.toBeNull();
 
       await service.explore(VIEWER_ID, { limit: 2, cursor: first.nextCursor! });
-      const position = prisma.post.findMany.mock.calls[1][0].where.AND[1];
-      expect(position.createdAt.lte).toEqual(rows[1].createdAt);
+      const position = scanWheres()[1].AND[2];
+      expect(position.OR[0]).toEqual({ createdAt: { lt: rows[1].createdAt } });
 
       // Con la marca de la primera página, solo queda p3 (p1 y p2 no son estrictamente menores).
       prisma.post.findMany.mockResolvedValue(rows);
@@ -1117,11 +1152,11 @@ describe('PostsService', () => {
 
       users.findVisibleAuthorIds.mockResolvedValue(['pub', VIEWER_ID]);
       await service.search(VIEWER_ID, 'posts', 'Arte', {});
-      const where = prisma.post.findMany.mock.calls[0][0].where;
+      const where = scanWheres()[0].AND[0];
       expect(where.authorId).toEqual({ in: ['pub', VIEWER_ID] });
       expect(where.kind).toBe('MEDIA');
       expect(where.hiddenAt).toBeNull();
-      expect(where.AND[0]).toEqual(VISIBLE);
+      expect(scanWheres()[0].AND[1]).toEqual(VISIBLE);
       expect(where.OR).toEqual([
         { description: { contains: 'Arte', mode: 'insensitive' } },
         { tags: { has: 'arte' } },
@@ -1131,7 +1166,7 @@ describe('PostsService', () => {
     it('search de notas mira título, texto de bloques y etiquetas', async () => {
       users.findVisibleAuthorIds.mockResolvedValue(['pub']);
       await service.search(VIEWER_ID, 'notes', 'proceso creativo', {});
-      const where = prisma.post.findMany.mock.calls[0][0].where;
+      const where = scanWheres()[0].AND[0];
       expect(where.kind).toBe('NOTE');
       expect(where.OR).toEqual([
         { title: { contains: 'proceso creativo', mode: 'insensitive' } },
@@ -1158,7 +1193,7 @@ describe('PostsService', () => {
     it('#etiqueta busca solo por etiqueta; "#" suelto no devuelve nada', async () => {
       users.findVisibleAuthorIds.mockResolvedValue(['pub']);
       await service.search(VIEWER_ID, 'posts', '#Acuarela', {});
-      expect(prisma.post.findMany.mock.calls[0][0].where.tags).toEqual({ has: 'acuarela' });
+      expect(scanWheres()[0].AND[0].tags).toEqual({ has: 'acuarela' });
 
       prisma.post.findMany.mockClear();
       const empty = await service.search(VIEWER_ID, 'posts', '#', {});

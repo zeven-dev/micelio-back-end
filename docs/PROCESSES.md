@@ -449,7 +449,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   `onDelete: Restrict`, igual que `PostMedia`.
 
 ### Búsqueda y Explore (Fase 9)
-- **Dónde:** `src/search/` (controller + `SearchService`, solo orquesta), `UsersService.searchUserMatches` (y `searchUserIds`)
+- **Dónde:** `src/search/` (controller + `SearchService`, solo orquesta), `UsersService.searchUserMatches`
   / `findVisibleAuthorIds`, `PostsService.search` / `explore` / `listRecent`.
 - **`GET /api/search?q&type=users|posts|notes&cursor&limit`:** `q` 1–60 caracteres. `users`:
   SQL crudo sobre `users."searchText"` (normalizado: minúsculas, sin acentos), orden username
