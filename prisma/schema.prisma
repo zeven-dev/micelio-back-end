@@ -537,6 +537,7 @@ model UserAffinity {
   target User @relation("AffinityTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
 
   @@id([userId, targetUserId])
+  @@index([targetUserId])
   @@map("user_affinities")
 }
 

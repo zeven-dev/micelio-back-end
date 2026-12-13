@@ -18,6 +18,9 @@ CREATE TABLE "user_tag_affinities" (
     CONSTRAINT "user_tag_affinities_pkey" PRIMARY KEY ("userId","tag")
 );
 
+-- CreateIndex
+CREATE INDEX "user_affinities_targetUserId_idx" ON "user_affinities"("targetUserId");
+
 -- AddForeignKey
 ALTER TABLE "user_affinities" ADD CONSTRAINT "user_affinities_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
