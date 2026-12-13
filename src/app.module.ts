@@ -17,6 +17,7 @@ import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PostsModule } from './posts/posts.module';
+import { RankingModule } from './ranking/ranking.module';
 import { SearchModule } from './search/search.module';
 import { SocialModule } from './social/social.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -44,6 +45,7 @@ import { UsersModule } from './users/users.module';
     SocialModule,
     SearchModule,
     NotificationsModule,
+    RankingModule,
     ChatModule,
     AdminModule,
     ReportsModule,
