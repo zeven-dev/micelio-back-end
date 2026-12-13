@@ -577,18 +577,19 @@ describe('UsersService', () => {
   });
 
   describe('búsqueda (Fase 9)', () => {
-    it('searchUserIds normaliza q, ignora texto vacío y devuelve los ids en orden', async () => {
-      prisma.$queryRaw.mockResolvedValue([{ id: 'b' }, { id: 'a' }]);
+    it('searchUserMatches devuelve id y nivel textual, con offset 0 y el límite pedido', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 'b', tier: 0 },
+        { id: 'a', tier: BigInt(2) },
+      ]);
 
-      await expect(usersService.searchUserIds('   ', 10, 0)).resolves.toEqual([]);
-      expect(prisma.$queryRaw).not.toHaveBeenCalled();
-
-      await expect(usersService.searchUserIds(' ÁDA_% ', 10, 20)).resolves.toEqual(['b', 'a']);
+      await expect(usersService.searchUserMatches('   ', 200)).resolves.toEqual([]);
+      await expect(usersService.searchUserMatches('ada', 200)).resolves.toEqual([
+        { id: 'b', tier: 0 },
+        { id: 'a', tier: 2 },
+      ]);
       const values = prisma.$queryRaw.mock.calls[0].slice(1) as unknown[];
-      // q normalizada (sin acento ni mayúsculas) y con los comodines escapados.
-      expect(values).toContain('%ada\\_\\%%');
-      expect(values).toContain('ada_%');
-      expect(values.slice(-2)).toEqual([10, 20]);
+      expect(values.slice(-2)).toEqual([200, 0]);
     });
 
     it('findVisibleAuthorIds une públicos activos, mutuos activos y al propio viewer', async () => {

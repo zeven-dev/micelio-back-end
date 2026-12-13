@@ -334,6 +334,7 @@ export class PostInteractionsService {
       authorId,
       parentCommentAuthorId,
       body: comment.body,
+      tags: post.tags,
     } satisfies CommentCreatedEvent);
 
     const authors = await this.usersService.getPublicViewsByIds([authorId], authorId);

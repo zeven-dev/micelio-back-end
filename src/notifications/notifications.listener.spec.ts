@@ -82,6 +82,7 @@ describe('NotificationsListener', () => {
       postAuthorId: 'owner',
       authorId: 'u',
       body: 'hola',
+      tags: [] as string[],
     };
 
     it('un comentario raíz avisa al dueño del post (COMMENT) con vista previa', async () => {

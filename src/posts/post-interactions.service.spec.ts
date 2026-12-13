@@ -259,6 +259,7 @@ describe('PostInteractionsService', () => {
         authorId: VIEWER,
         parentCommentAuthorId: null,
         body: 'Hola',
+        tags: POST_REF.tags,
       });
     });
 

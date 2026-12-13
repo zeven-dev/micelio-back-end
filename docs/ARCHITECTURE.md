@@ -125,11 +125,24 @@ Reglas específicas:
 src/
   events/          # contratos de eventos de dominio (tipos + nombres), sin lógica
   auth/ users/ folders/ files/ posts/ social/ chat/ market/ search/ groups/ admin/
-  ranking/         # afinidad y ranking: escribe sus tablas SOLO desde listeners de eventos;
-                   # expone RankingService de lectura (effA/effT) para feed/explore/búsqueda
+  ranking/         # IMPLEMENTADO (2026-12-13): afinidad y ranking; escribe sus tablas SOLO desde
+                   # listeners de eventos (AffinityWriter no se exporta); expone RankingService de
+                   # solo lectura (effA/effT) + utilidades puras (rank.util.ts) y constantes.
+                   # No importa posts ni users; posts y search lo importan solo para leer
   notifications/   # módulo extraíble (reglas especiales arriba)
   storage/ prisma/ common/ config/
 ```
+
+## Módulo `ranking` (Fase 5, implementado 2026-12-13)
+
+Consumidor de eventos (`post.liked/unliked/saved/unsaved/shared`, `comment.created`,
+`user.followed/unfollowed`) que mantiene `user_affinities` y `user_tag_affinities`, y
+proveedor de lectura (`RankingService`) para `PostsService` (home, explore, búsqueda de
+posts/notas) y `SearchService` (orden de cuentas). Dirección de dependencias: `posts → ranking`
+y `search → ranking`; `ranking` no importa `posts` ni `users` y `users` no toca sus tablas.
+La **popularidad** no vive aquí: la calcula `posts` (`engagementByPostIds`) sobre sus propias
+tablas y `ranking/rank.util.ts` la convierte en horas. `comment.created` ganó `tags` para que
+el listener no tenga que consultar `posts`.
 
 ## Qué NO hacer
 

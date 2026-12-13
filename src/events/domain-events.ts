@@ -80,6 +80,8 @@ export interface CommentCreatedEvent {
   parentCommentAuthorId: string | null;
   /** Texto del comentario (recortado por quien lo consume) para el aviso. */
   body: string;
+  /** Etiquetas de la publicación comentada (afinidad por temas en `ranking`). */
+  tags: string[];
 }
 
 /** Un comentario se borró; `commentIds` incluye sus respuestas (se van en cascada). */

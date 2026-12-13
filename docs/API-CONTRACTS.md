@@ -552,8 +552,8 @@ Staff (`/api/admin`):
 
 Determinista, sin ML, sin aleatoriedad: **mismo viewer + mismo estado de afinidad + mismo
 cursor ⇒ misma página**. Se implementa en dos versiones: **v1 en la Fase 3** (sin afinidad) y
-**v2 en la Fase 5** (con afinidad). La forma de la respuesta y el cursor son idénticos en
-ambas; los clientes no cambian.
+**v2 en la Fase 5** (con afinidad, popularidad y follows) — **v2 implementada el 2026-12-13**.
+La forma de la respuesta y el cursor son idénticos en ambas; los clientes no cambian.
 
 **v1 implementada el 2026-09-02** en `PostsService.getHomeFeed` (no en `social`: ver la nota de
 `ARCHITECTURE.md`). Respuesta: paginado estándar de `Post`. Si un stream no aporta nada en una
@@ -567,14 +567,35 @@ página, su marca del cursor **se conserva** para no reiniciarlo en la siguiente
 
 **Clave de orden `rankAt`** (por post, por viewer; orden `rankAt` desc, desempate `id` desc):
 
-| | v1 (Fase 3) | v2 (Fase 5, reemplaza a v1) |
+| | v1 (Fase 3) | v2 (Fase 5, **implementada 2026-12-13**, reemplaza a v1) |
 | --- | --- | --- |
-| Stream S | `createdAt` + 12 h si favorito | `createdAt` + 12 h si favorito + `min(48 h, effA(x, autor)` horas`)` |
-| Stream D | `createdAt` | `createdAt` + `min(48 h, effA(x, autor)` horas`)` + `min(24 h, Σ effT(x, tag)` horas por las tags del post`)` |
+| Stream S | `createdAt` + 12 h si favorito | `createdAt` + 12 h si favorito + `min(48 h, effA(x, autor))` + `popHoras` |
+| Stream D | `createdAt` | `createdAt` + `min(48 h, effA(x, autor))` + `min(24 h, Σ effT(x, tag))` + `popHoras` |
 
-En v2 el boost total de un post se limita a **+72 h**. `effA` y `effT` se definen en "Afinidad
-y ranking" abajo. *Efecto:* lo que te interesa "flota" como si fuera más reciente — prioridad
-sin ocultar nada y sin salirse de un orden temporal comprensible.
+- **Popularidad (`popHoras`):** `E = likes + 2·comentarios + 3·guardados` de **otras** personas
+  (el autor no cuenta; los comentarios ocultos por moderación no cuentan) y
+  `popHoras = min(24, 4·log2(1 + E))` (E=1 → 4 h, E=7 → 12 h, E=63 → 24 h). Se calcula por lote
+  en `PostsService.engagementByPostIds`; no tiene tabla.
+- Posts propios del viewer en S: `effA = 0` (no hay afinidad hacia uno mismo).
+- Cada boost se convierte a milisegundos con `Math.round` y el **boost total se limita a
+  96 h** (`MAX_BOOST_MS`). `effA` y `effT` se definen en "Afinidad y ranking" abajo.
+  *Efecto:* lo que te interesa y lo que la gente valora "flota" como si fuera más reciente —
+  prioridad sin ocultar nada y sin salirse de un orden temporal comprensible. El ranking solo
+  **reordena** candidatos que ya pasaron los filtros de visibilidad (perfil privado/mutuo,
+  audiencia de la nota, oculto, papelera, cuenta activa); nunca añade candidatos.
+- **Recolección:** como `createdAt ≤ rankAt ≤ createdAt + 96 h`, cada stream se lee por
+  `createdAt` desc en lotes de 100, se calcula `rankAt`, se descartan los que no sean
+  estrictamente posteriores a la marca del cursor y se para cuando hay `limit + 1` ítems con
+  `rankAt` por encima de `createdAtMínimoLeído + 96 h` (nada sin leer puede superarlos) o se
+  agotan las filas. **Límite conocido:** tope de 1000 filas escaneadas por stream y petición
+  (mientras el stream no haya aportado ningún ítem se sigue leyendo hasta 10 000, para no devolver
+  páginas vacías con cursor que dejarían quieto el scroll infinito de los clientes). Si el
+  tope corta el escaneo (quedan filas sin leer) y el stream aporta `≤ limit` ítems, igual se
+  emite marca para ese stream (y `nextCursor` no es `null`): la del último ítem aportado o, si no
+  hubo ninguno, `[createdAt ISO, id]` de la última fila escaneada, que siempre avanza. Así la
+  paginación no termina antes de tiempo; a cambio, puede saltarse ítems con boost que quedaron
+  sin leer. Pasadas 10 000 filas sin ningún ítem (en ambos streams, en el home) la página aún puede
+  llegar vacía con `nextCursor` no nulo, y el cursor avanza. Mismo comportamiento en `GET /api/explore` y `GET /api/search` (`nextCursor`).
 
 **Mezcla:** página de `limit` (default 20). Se llena por posiciones 1..limit: cada posición
 múltiplo de 5 (5, 10, 15, 20) toma el siguiente de **D**; el resto toman el siguiente de
@@ -583,13 +604,17 @@ la página sale corta y `nextCursor: null`.
 
 **Cursor:** base64 de `{ "s": [rankAtISO, id] | null, "d": [rankAtISO, id] | null }` — la
 última entrada consumida de cada stream. La página siguiente reanuda cada stream estrictamente
-después de su marca (`<` sobre la clave compuesta). Como en v2 la afinidad puede cambiar entre
-páginas (si el usuario interactúa mientras navega), un post puede repetirse entre páginas:
-**los clientes deben deduplicar por `id` al concatenar páginas** (obligatorio).
+después de su marca (`<` sobre la clave compuesta). Como en v2 la afinidad y la popularidad
+pueden cambiar entre páginas (si el usuario interactúa mientras navega), un post puede
+repetirse entre páginas: **los clientes deben deduplicar por `id` al concatenar páginas**
+(obligatorio). Sin interacciones del usuario entre páginas y sin llegar al tope de escaneo no hay
+huecos; el decaimiento de la afinidad entre peticiones puede repetir un ítem (los clientes
+deduplican por `id`); llegar al tope de escaneo puede saltarse ítems.
 
-**Queda fuera a propósito (no implementar por iniciativa propia):** registro de "ya visto",
-ranking por engagement global (posts populares para todos), ML. Cualquier evolución la decide
-el dueño del producto y se especifica aquí primero.
+**Queda fuera a propósito (no implementar por iniciativa propia):** registro de "ya visto" y
+ML. Cualquier evolución la decide el dueño del producto y se especifica aquí primero. (El
+ranking por popularidad **dejó de estar fuera**: el dueño lo decidió el 2026-12-13 y quedó
+implementado como `popHoras`, con tope, arriba.)
 
 ## Afinidad y ranking personalizado (Fase 5, especificación exacta)
 
@@ -598,8 +623,8 @@ del usuario Y — lo siga o no — Y se vuelve más relevante en el home y el ex
 con las **etiquetas** con las que X interactúa. Sin ML: contadores con pesos fijos y
 decaimiento.
 
-**Señales y pesos** (se aplican al autor del post Y **y** a cada etiqueta del post; nunca dejan
-un score por debajo de 0):
+**Señales y pesos** (los de posts se aplican al autor del post Y **y** a cada etiqueta del post;
+seguir solo al usuario seguido; nunca dejan un score por debajo de 0):
 
 | Señal | Delta |
 | --- | --- |
@@ -608,24 +633,30 @@ un score por debajo de 0):
 | Comentar (cada comentario) | +2 |
 | Guardar | +3 |
 | Quitar de guardados | −3 |
-| Compartir un post por chat | +2 |
+| Compartir un post por chat | +2 (aún sin productor del evento `post.shared`) |
+| Seguir a alguien | +5 (solo hacia la persona; no hay etiquetas) |
+| Dejar de seguir | −5 |
 
 **Almacenamiento** (módulo `ranking`, ver `ARCHITECTURE.md`): `UserAffinity(userId,
 targetUserId, score Float, updatedAt)` único por par, y `UserTagAffinity(userId, tag,
 score Float, updatedAt)` único por par. Se actualizan **solo** escuchando eventos de dominio
 (`post.liked`, `post.unliked`, `comment.created`, `post.saved`, `post.unsaved`,
-`post.shared`); nadie escribe estas tablas directamente. Las interacciones con contenido
+`post.shared`, `user.followed`, `user.unfollowed`); nadie escribe estas tablas directamente. Las interacciones con contenido
 propio no generan afinidad.
 
 **Decaimiento — vida media de 90 días.** Valor efectivo en lectura:
 `eff(score, updatedAt) = score × 0.5^(díasDesde(updatedAt) / 90)`.
-Al escribir un delta: primero se decae el score almacenado a hoy, luego se suma el delta y se
-guarda con `updatedAt = ahora`. Así no hay jobs de mantenimiento y los intereses viejos se
-apagan solos.
+Un `updatedAt` en el futuro cuenta como 0 días. Al escribir un delta: primero se decae el score
+almacenado a hoy, luego se suma el delta y se guarda con `updatedAt = ahora`, **en un solo
+`INSERT … ON CONFLICT DO UPDATE` atómico** (piso 0). Así no hay jobs de mantenimiento y los
+intereses viejos se apagan solos. La migración `add_ranking_affinity` rellena las tablas desde
+likes, guardados, comentarios no ocultos y follows existentes con el mismo decaimiento.
+Constantes: `src/ranking/ranking.constants.ts`.
 
 **Uso:** `effA(x, y)` = afinidad efectiva de X hacia el autor Y; `effT(x, tag)` = afinidad
 efectiva de X hacia una etiqueta. Alimentan el feed v2 (arriba), el explore y el orden de la
-búsqueda (abajo). 1 punto de afinidad = 1 hora de boost, con los topes ya definidos.
+búsqueda (abajo). 1 punto de afinidad = 1 hora de boost, con los topes ya definidos (afinidad
+al autor 48 h, etiquetas 24 h, popularidad 24 h, favorito 12 h; total ≤ 96 h).
 
 ## `GET /api/explore` — descubrimiento en la búsqueda (Fase 9)
 
@@ -635,16 +666,21 @@ La cuadrícula tipo Instagram que se muestra en la sección de búsqueda **antes
 - **Candidatos:** posts de perfiles públicos, excluyendo los del propio viewer y los de
   autores que ya sigue (eso ya vive en su home).
 - **Orden:** el `rankAt` del stream D de v2 (recencia + afinidad al autor + afinidad a las
-  etiquetas), desempate `id` desc. Cursor estándar de un solo stream. Dedupe por `id` en el
+  etiquetas + popularidad, boost total ≤ 96 h), desempate `id` desc. Cursor de un solo stream:
+  `{ c: rankAtISO, id }` (el campo `c` es el `rankAt`, ya no el `createdAt`). Dedupe por `id` en el
   cliente, igual que el feed.
 
 ## Orden de resultados de búsqueda (Fase 9)
 
 Con `q` presente, después de filtrar por visibilidad:
 
-- `type=users`: primero username con **prefijo exacto** de `q`, luego por `effA(viewer,
-  usuario)` desc, luego por `followersCount` desc.
-- `type=posts`: coincidencia de `q` en descripción o etiquetas; orden por el `rankAt` de v2.
+- `type=users` (**implementado 2026-12-13**): primero el **nivel textual** (username exacto >
+  prefijo de username > prefijo de nombre/palabra > contiene); dentro de cada nivel, `effA(viewer,
+  usuario)` desc; a igualdad, el orden previo (`followersCount` desc, `username` asc). La
+  afinidad **nunca cruza de nivel**. Se toman hasta **200** coincidencias de texto, se
+  reordenan y la paginación (cursor por offset) es dentro de esas 200.
+- `type=posts` / `type=notes`: coincidencia de `q` (descripción/título/texto/etiquetas); orden
+  por el `rankAt` de D de v2 (cursor `{ c: rankAtISO, id }`).
 - `type=market`: coincidencia en título/descripción (+ filtro `category`); orden por
   `createdAt + min(48 h, effA(viewer, seller) horas)`.
 
@@ -652,6 +688,7 @@ Con `q` presente, después de filtrar por visibilidad:
 
 | Fecha | Cambio | Motivo |
 | --- | --- | --- |
+| 2026-12-13 | Feed v2 implementado: `rankAt` con afinidad al autor/etiquetas, **popularidad** (likes/comentarios/guardados) y **follow** (+5) como señal; boost total ≤ 96 h; explore y búsqueda de posts/notas con el `rankAt` de D (campo `c` del cursor = `rankAt`); búsqueda de cuentas reordenada por afinidad dentro de cada nivel textual (pool de 200). Forma de respuesta sin cambios. Se retira "ranking por engagement global" de "Queda fuera" (decisión del dueño, 2026-12-13) | Fase 5 cerrada; Juan pidió popularidad y follows además de afinidad |
 | 2026-12-12 | Notas con `visibility`/`audience`, `fileAssetId` en imágenes, papelera (`/api/me/trash`), `POST /api/auth/close-account`, `reactivated`, `ACCOUNT_CLOSED` | Cierre del flujo del usuario normal |
 | 2026-08-31 | Documento creado: convenciones, formas de recursos, contratos finos y algoritmo del feed | Eliminar ambigüedad para los agentes de las Fases 2–8 |
 | 2026-08-31 | Etiquetas en Post; afinidad usuario→usuario y usuario→etiqueta con pesos y decaimiento; feed v2; `GET /api/explore`; orden de búsqueda | Decisión del dueño: ranking personalizado del home y la búsqueda |

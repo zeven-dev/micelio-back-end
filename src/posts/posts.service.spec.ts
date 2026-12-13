@@ -10,6 +10,7 @@ import { StorageService } from '../storage/storage.service';
 import { UserPublicView, UsersService } from '../users/users.service';
 import { PostAccessService } from './post-access.service';
 import { PostInteractionsService } from './post-interactions.service';
+import { RankingService } from '../ranking/ranking.service';
 import { PostsService } from './posts.service';
 
 const AUTHOR_ID = 'author-1';
@@ -103,7 +104,9 @@ describe('PostsService', () => {
     postAudience: { deleteMany: jest.Mock; findMany: jest.Mock };
     savedPost: { findMany: jest.Mock };
     $transaction: jest.Mock;
+    $queryRaw: jest.Mock;
   };
+  let ranking: { getAuthorAffinities: jest.Mock; getTagAffinities: jest.Mock };
   let users: {
     findByUsername: jest.Mock;
     canViewContentOf: jest.Mock;
@@ -142,6 +145,8 @@ describe('PostsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       savedPost: { findMany: jest.fn().mockResolvedValue([]) },
+      // Popularidad (`engagementByPostIds`): sin interacciones por defecto.
+      $queryRaw: jest.fn().mockResolvedValue([]),
       // Soporta las dos formas que usa el servicio: callback (crear/editar) y arreglo (reorder).
       $transaction: jest.fn(async (arg: unknown) =>
         typeof arg === 'function'
@@ -205,6 +210,10 @@ describe('PostsService', () => {
       deleteByPrefix: jest.fn(),
     };
     events = { emit: jest.fn() };
+    ranking = {
+      getAuthorAffinities: jest.fn().mockResolvedValue(new Map()),
+      getTagAffinities: jest.fn().mockResolvedValue(new Map()),
+    };
 
     service = new PostsService(
       prisma as unknown as PrismaService,
@@ -216,6 +225,7 @@ describe('PostsService', () => {
       { get: jest.fn(() => 300) } as unknown as ConfigService,
       storage,
       events as unknown as EventEmitter2,
+      ranking as unknown as RankingService,
     );
   });
 
@@ -705,40 +715,88 @@ describe('PostsService', () => {
     });
   });
 
+  /** `where` de cada lectura de escaneo del feed (las de hidratación llevan `id`, no `select`). */
+  function scanWheres() {
+    return prisma.post.findMany.mock.calls
+      .filter(([args]) => args.select)
+      .map(([args]) => args.where);
+  }
+
   // El algoritmo del home está especificado al detalle en `docs/API-CONTRACTS.md`: estas
-  // pruebas son la traducción literal de esa especificación.
-  describe('home feed v1', () => {
+  // pruebas son la traducción literal de esa especificación (v2: afinidad + popularidad).
+  describe('home feed v2', () => {
     const HOUR = 60 * 60 * 1000;
     const base = new Date('2026-09-01T12:00:00.000Z');
 
     /** Un post de `authorId` creado `hoursAgo` horas antes de la marca base. */
-    function feedPost(id: string, authorId: string, hoursAgo: number) {
-      return postRow({ id, authorId, createdAt: new Date(base.getTime() - hoursAgo * HOUR) });
+    function feedPost(id: string, authorId: string, hoursAgo: number, tags: string[] = []) {
+      return postRow({ id, authorId, tags, createdAt: new Date(base.getTime() - hoursAgo * HOUR) });
+    }
+
+    /** Simula la BD: filtra por autores, aplica la posición (`createdAt`/`id`) y ordena. */
+    function fakeDb(rows: ReturnType<typeof postRow>[]) {
+      prisma.post.findMany.mockImplementation(
+        async (args: {
+          where: { id?: { in: string[] }; AND?: Record<string, unknown>[] };
+          take: number;
+        }) => {
+          // Hidratación de la página: `where: { id: { in } }`.
+          if (args.where.id) {
+            return rows.filter((row) => args.where.id!.in.includes(row.id as string));
+          }
+          const and = args.where.AND!;
+          const authorIn = (and[0] as { authorId: { in: string[] } }).authorId.in;
+          const position = and[2] as {
+            createdAt?: { lte: Date };
+            OR?: [{ createdAt: { lt: Date } }, { createdAt: Date; id: { lt: string } }];
+          };
+          return rows
+            .filter((row) => authorIn.includes(row.authorId as string))
+            .filter((row) => {
+              const created = row.createdAt as Date;
+              if (position.createdAt) return created <= position.createdAt.lte;
+              if (position.OR) {
+                const [lt, tie] = position.OR;
+                return (
+                  created < lt.createdAt.lt ||
+                  (created.getTime() === tie.createdAt.getTime() && (row.id as string) < tie.id.lt)
+                );
+              }
+              return true;
+            })
+            .sort(
+              (a, b) =>
+                (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime() ||
+                ((b.id as string) < (a.id as string) ? -1 : 1),
+            )
+            .slice(0, args.take);
+        },
+      );
     }
 
     beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(base);
       users.getPublicViewsByIds.mockImplementation(
         async (ids: string[]) =>
           new Map(ids.map((id) => [id, { ...authorView, id, username: id }])),
       );
     });
 
+    afterEach(() => jest.useRealTimers());
+
+    function follow(ids: string[], favorites: string[] = []) {
+      social.getFollowedIds.mockResolvedValue(ids);
+      social.getFavoriteIds.mockResolvedValue(favorites);
+      users.filterPublicIds.mockResolvedValue(ids);
+    }
+
     it('mezcla 4:1 — la quinta posición viene de descubrimiento', async () => {
-      social.getFollowedIds.mockResolvedValue(['seguido']);
-      users.filterPublicIds.mockResolvedValue(['seguido']);
+      follow(['seguido']);
       users.findPublicUserIds.mockResolvedValue(['ajeno']);
-      prisma.post.findMany.mockImplementation(
-        async (args: { where: { authorId: { in: string[] } } }) => {
-          const authors = args.where.authorId.in;
-          if (authors.includes('seguido')) {
-            return [1, 2, 3, 4, 5, 6].map((n) => feedPost(`s${n}`, 'seguido', n));
-          }
-          if (authors.includes('ajeno')) {
-            return [1, 2].map((n) => feedPost(`d${n}`, 'ajeno', n));
-          }
-          return [];
-        },
-      );
+      fakeDb([
+        ...[1, 2, 3, 4, 5, 6].map((n) => feedPost(`s${n}`, 'seguido', n)),
+        ...[1, 2].map((n) => feedPost(`d${n}`, 'ajeno', n)),
+      ]);
 
       const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
@@ -746,22 +804,64 @@ describe('PostsService', () => {
     });
 
     it('un favorito flota como si fuera 12 h más nuevo', async () => {
-      social.getFollowedIds.mockResolvedValue(['favorito', 'normal']);
-      social.getFavoriteIds.mockResolvedValue(['favorito']);
-      users.filterPublicIds.mockResolvedValue(['favorito', 'normal']);
-      users.findPublicUserIds.mockResolvedValue([]);
-      prisma.post.findMany.mockImplementation(
-        async (args: { where: { authorId: { in: string[] } } }) => {
-          if (args.where.authorId.in.includes('favorito')) return [feedPost('fav', 'favorito', 10)];
-          if (args.where.authorId.in.includes('normal')) return [feedPost('nue', 'normal', 3)];
-          return [];
-        },
-      );
+      follow(['favorito', 'normal'], ['favorito']);
+      fakeDb([feedPost('fav', 'favorito', 10), feedPost('nue', 'normal', 3)]);
 
       const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
       // Sin boost ganaría `nue` (3 h) sobre `fav` (10 h); con las 12 h de favorito, no.
       expect(page.items.map((item) => item.id)).toEqual(['fav', 'nue']);
+    });
+
+    it('la afinidad hacia el autor sube un post viejo sobre uno nuevo sin ella', async () => {
+      follow(['cercano', 'lejano']);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['cercano', 30]]));
+      fakeDb([feedPost('viejo', 'cercano', 20), feedPost('nuevo', 'lejano', 2)]);
+
+      const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
+
+      expect(page.items.map((item) => item.id)).toEqual(['viejo', 'nuevo']);
+      expect(ranking.getAuthorAffinities).toHaveBeenCalledWith(
+        VIEWER_ID,
+        expect.arrayContaining(['cercano', 'lejano']),
+        base,
+      );
+    });
+
+    it('la afinidad nunca sube un post más de 96 h', async () => {
+      follow([]);
+      users.findPublicUserIds.mockResolvedValue(['a', 'b']);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['a', 500]]));
+      ranking.getTagAffinities.mockResolvedValue(new Map([['arte', 500]]));
+      prisma.$queryRaw.mockResolvedValue([
+        { postId: 'tope', likes: 9999, comments: 9999, saves: 9999 },
+        { postId: 'casi', likes: 9999, comments: 9999, saves: 9999 },
+      ]);
+      fakeDb([
+        feedPost('fresco', 'b', 5),
+        feedPost('casi', 'a', 100, ['arte']), // 100 h − 96 h = 4 h efectivas → gana a 'fresco'
+        feedPost('tope', 'a', 102, ['arte']), // 102 h − 96 h = 6 h → pierde con 'fresco' (5 h)
+      ]);
+
+      const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
+
+      expect(page.items.map((item) => item.id)).toEqual(['casi', 'fresco', 'tope']);
+    });
+
+    it('la popularidad (E=63 → 24 h) y las etiquetas afines suben el descubrimiento', async () => {
+      follow([]);
+      users.findPublicUserIds.mockResolvedValue(['a', 'b']);
+      ranking.getTagAffinities.mockResolvedValue(new Map([['arte', 10]]));
+      prisma.$queryRaw.mockResolvedValue([{ postId: 'popular', likes: 63, comments: 0, saves: 0 }]);
+      fakeDb([
+        feedPost('plano', 'a', 5),
+        feedPost('popular', 'b', 20), // 24 h de popularidad → 20 − 24 = −4 h
+        feedPost('tematico', 'a', 12, ['arte']), // 10 h de etiqueta → 2 h
+      ]);
+
+      const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
+
+      expect(page.items.map((item) => item.id)).toEqual(['popular', 'tematico', 'plano']);
     });
 
     it('un seguido privado sin follow mutuo no entra al home', async () => {
@@ -776,11 +876,22 @@ describe('PostsService', () => {
       expect(page.nextCursor).toBeNull();
       // El privado no aporta: solo se consultan las publicaciones del propio viewer.
       expect(prisma.post.findMany).toHaveBeenCalledTimes(1);
-      expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] }, hiddenAt: null }),
-        }),
-      );
+      expect(scanWheres()[0].AND[0]).toEqual({ authorId: { in: [VIEWER_ID] }, hiddenAt: null });
+    });
+
+    it('el ranking no abre candidatos: toda lectura lleva visibleWhere y hiddenAt nulo', async () => {
+      follow(['seguido']);
+      users.findPublicUserIds.mockResolvedValue(['ajeno']);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['ajeno', 48]]));
+      fakeDb([feedPost('s1', 'seguido', 1), feedPost('d1', 'ajeno', 1)]);
+
+      await service.getHomeFeed(VIEWER_ID, { limit: 5 });
+
+      expect(scanWheres()).toHaveLength(2);
+      for (const where of scanWheres()) {
+        expect(where.AND[0].hiddenAt).toBeNull();
+        expect(where.AND[1]).toEqual(VISIBLE);
+      }
     });
 
     it('incluye las publicaciones propias del viewer (como Instagram)', async () => {
@@ -791,11 +902,7 @@ describe('PostsService', () => {
 
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
-      expect(prisma.post.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ authorId: { in: [VIEWER_ID] }, hiddenAt: null }),
-        }),
-      );
+      expect(scanWheres()[0].AND[0]).toEqual({ authorId: { in: [VIEWER_ID] }, hiddenAt: null });
     });
 
     it('un seguido privado con follow mutuo sí entra', async () => {
@@ -803,7 +910,7 @@ describe('PostsService', () => {
       users.filterPublicIds.mockResolvedValue([]);
       social.getMutualIds.mockResolvedValue(['privado']);
       users.findPublicUserIds.mockResolvedValue([]);
-      prisma.post.findMany.mockResolvedValue([feedPost('p1', 'privado', 1)]);
+      fakeDb([feedPost('p1', 'privado', 1)]);
 
       const page = await service.getHomeFeed(VIEWER_ID, { limit: 5 });
 
@@ -811,8 +918,7 @@ describe('PostsService', () => {
     });
 
     it('el descubrimiento excluye al viewer y a quienes ya sigue', async () => {
-      social.getFollowedIds.mockResolvedValue(['seguido']);
-      users.filterPublicIds.mockResolvedValue(['seguido']);
+      follow(['seguido']);
       users.findPublicUserIds.mockResolvedValue([]);
 
       await service.getHomeFeed(VIEWER_ID, { limit: 5 });
@@ -820,16 +926,15 @@ describe('PostsService', () => {
       expect(users.findPublicUserIds).toHaveBeenCalledWith([VIEWER_ID, 'seguido']);
     });
 
-    it('el cursor reanuda cada stream después de su marca', async () => {
-      social.getFollowedIds.mockResolvedValue(['seguido']);
-      users.filterPublicIds.mockResolvedValue(['seguido']);
+    it('el cursor reanuda cada stream después de su marca (el sin marca arranca de cero)', async () => {
+      follow(['seguido']);
       users.findPublicUserIds.mockResolvedValue(['ajeno']);
-      prisma.post.findMany.mockImplementation(
-        async (args: { where: { authorId: { in: string[] } } }) =>
-          args.where.authorId.in.includes('seguido')
-            ? [feedPost('s1', 'seguido', 1), feedPost('s2', 'seguido', 2)]
-            : [feedPost('d1', 'ajeno', 1), feedPost('d2', 'ajeno', 2)],
-      );
+      fakeDb([
+        feedPost('s1', 'seguido', 1),
+        feedPost('s2', 'seguido', 2),
+        feedPost('d1', 'ajeno', 1),
+        feedPost('d2', 'ajeno', 2),
+      ]);
 
       const first = await service.getHomeFeed(VIEWER_ID, { limit: 1 });
       expect(first.nextCursor).not.toBeNull();
@@ -837,26 +942,44 @@ describe('PostsService', () => {
       prisma.post.findMany.mockClear();
       await service.getHomeFeed(VIEWER_ID, { cursor: first.nextCursor!, limit: 1 });
 
-      // El stream de seguidos reanuda tras `s1`; el de descubrimiento, que no aportó nada en la
-      // primera página, sigue sin marca y arranca desde el principio.
-      const followingCall = prisma.post.findMany.mock.calls.find((call) =>
-        (call[0] as { where: { authorId: { in: string[] } } }).where.authorId.in.includes(
-          'seguido',
-        ),
-      )![0] as { where: { OR?: unknown } };
-      const discoveryCall = prisma.post.findMany.mock.calls.find((call) =>
-        (call[0] as { where: { authorId: { in: string[] } } }).where.authorId.in.includes('ajeno'),
-      )![0] as { where: { OR?: unknown } };
+      const call = (author: string) =>
+        scanWheres().find((where) => where.AND[0].authorId.in.includes(author))!.AND[2];
+      // Seguidos reanuda tras `s1` (marca por `rankAt`); descubrimiento no aportó nada: sin marca.
+      const after = new Date(base.getTime() - 1 * HOUR);
+      expect(call('seguido').OR[0]).toEqual({ createdAt: { lt: after } });
+      expect(call('seguido').OR[1]).toEqual({ createdAt: after, id: { lt: 's1' } });
+      expect(call('ajeno')).toEqual({});
+    });
 
-      expect(followingCall.where.OR).toBeDefined();
-      expect(discoveryCall.where.OR).toBeUndefined();
+    it('paginar hasta el final no repite ni pierde posts (estado estable)', async () => {
+      follow(['a', 'b'], ['b']);
+      users.findPublicUserIds.mockResolvedValue(['c', 'd']);
+      ranking.getAuthorAffinities.mockImplementation(
+        async (_viewer: string, ids: string[]) =>
+          new Map(ids.filter((id) => id === 'a' || id === 'd').map((id) => [id, 20])),
+      );
+      const rows = Array.from({ length: 40 }, (_, n) =>
+        feedPost(`p${String(n).padStart(2, '0')}`, ['a', 'b', 'c', 'd'][n % 4], n * 3),
+      );
+      fakeDb(rows);
+
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let guard = 0; guard < 40; guard += 1) {
+        const page = await service.getHomeFeed(VIEWER_ID, { limit: 7, cursor });
+        seen.push(...page.items.map((item) => item.id));
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(seen.sort()).toEqual(rows.map((row) => row.id as string).sort());
     });
 
     it('sin más candidatos, la página sale corta y sin cursor', async () => {
-      social.getFollowedIds.mockResolvedValue(['seguido']);
-      users.filterPublicIds.mockResolvedValue(['seguido']);
+      follow(['seguido']);
       users.findPublicUserIds.mockResolvedValue([]);
-      prisma.post.findMany.mockResolvedValue([feedPost('s1', 'seguido', 1)]);
+      fakeDb([feedPost('s1', 'seguido', 1)]);
 
       const page = await service.getHomeFeed(VIEWER_ID, { limit: 20 });
 
@@ -869,9 +992,117 @@ describe('PostsService', () => {
         service.getHomeFeed(VIEWER_ID, { cursor: 'no-es-un-cursor' }),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
+
+    it('recolector: para tras el lote en que nada sin leer puede superar la página', async () => {
+      follow(['seguido']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      fakeDb(Array.from({ length: 2000 }, (_, n) => feedPost(`p${n}`, 'seguido', n + 1)));
+
+      const page = await service.getHomeFeed(VIEWER_ID, { limit: 20 });
+
+      // 100 filas ya cubren >21 ítems 96 h por encima de lo no leído (edad 100 h − 96 h = 4 h)?
+      // No: solo 3 → pide el segundo lote; con 200 filas (edad 200 h) ya hay 100 > 21.
+      expect(scanWheres()).toHaveLength(2);
+      expect(page.items).toHaveLength(20);
+    });
+
+    it('recolector: con la página vacía sigue leyendo más allá del tope (sin páginas vacías)', async () => {
+      follow(['seguido', 'afin']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
+      // 1200 posts de `afin` (createdAt −60 h, rankAt −20 h) van **antes** de la marca y se
+      // descartan; 3 de `seguido` (−70 h) sí van después. Sin ítems al llegar a 1000 filas, el
+      // recolector sigue hasta el tope duro y los encuentra en la misma página.
+      const rows = [
+        ...Array.from({ length: 1200 }, (_, n) =>
+          feedPost(`a${String(n).padStart(4, '0')}`, 'afin', 60),
+        ),
+        ...[1, 2, 3].map((n) => feedPost(`s${n}`, 'seguido', 70)),
+      ];
+      fakeDb(rows);
+      const mark = [new Date(base.getTime() - 30 * HOUR).toISOString(), 'zzz'];
+      const cursor = Buffer.from(JSON.stringify({ s: mark, d: null })).toString('base64url');
+
+      const first = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor });
+      expect(first.items.map((item) => item.id).sort()).toEqual(['s1', 's2', 's3']);
+      expect(first.nextCursor).toBeNull();
+    });
+
+    it('recolector: cortado por el tope con algún ítem, emite cursor y avanza', async () => {
+      follow(['seguido', 'afin']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
+      // `k` (−31 h) va después de la marca y se lee primero; luego 1200 de `afin` descartados: el
+      // escaneo corta en 1000 con un solo ítem. La página trae `k` y un cursor no nulo.
+      const rows = [
+        feedPost('k', 'seguido', 31),
+        ...Array.from({ length: 1200 }, (_, n) =>
+          feedPost(`a${String(n).padStart(4, '0')}`, 'afin', 60),
+        ),
+        ...[1, 2, 3].map((n) => feedPost(`s${n}`, 'seguido', 70)),
+      ];
+      fakeDb(rows);
+      const mark = [new Date(base.getTime() - 30 * HOUR).toISOString(), 'zzz'];
+      const cursor = Buffer.from(JSON.stringify({ s: mark, d: null })).toString('base64url');
+
+      const first = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor });
+      expect(first.items.map((item) => item.id)).toEqual(['k']);
+      expect(first.nextCursor).not.toBeNull();
+
+      const second = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor: first.nextCursor! });
+      expect(second.items.map((item) => item.id).sort()).toEqual(['s1', 's2', 's3']);
+      expect(second.nextCursor).toBeNull();
+    });
+
+    it('recolector: nunca escanea más de 1000 filas por stream (tope documentado)', async () => {
+      follow(['seguido']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      // Todas con el mismo `createdAt`: nunca superan la cota y el escaneo llega al tope.
+      fakeDb(Array.from({ length: 3000 }, (_, n) => feedPost(`p${n}`, 'seguido', 1)));
+
+      await service.getHomeFeed(VIEWER_ID, { limit: 20 });
+
+      expect(scanWheres()).toHaveLength(10);
+    });
   });
 
-  describe('explore y búsqueda (Fase 9)', () => {
+  describe('popularidad por lote', () => {
+    it('engagementByPostIds consulta una sola vez y mapea los conteos', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ postId: 'p1', likes: 2, comments: 1, saves: 3 }]);
+      const result = await service.engagementByPostIds(['p1', 'p2']);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(result.get('p1')).toEqual({ likes: 2, comments: 1, saves: 3 });
+      expect(result.has('p2')).toBe(false);
+    });
+
+    it('la consulta excluye al autor y los comentarios ocultos', async () => {
+      await service.engagementByPostIds(['p1']);
+      const sql = (prisma.$queryRaw.mock.calls[0][0] as string[]).join('?');
+      expect(sql).toContain('l."userId" <> p."authorId"');
+      expect(sql).toContain('s."userId" <> p."authorId"');
+      expect(sql).toContain('c."authorId" <> p."authorId"');
+      expect(sql).toContain('c."hiddenAt" IS NULL');
+    });
+
+    it('sin ids no consulta', async () => {
+      expect((await service.engagementByPostIds([])).size).toBe(0);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('explore y búsqueda (Fase 9, orden v2)', () => {
+    const HOUR = 60 * 60 * 1000;
+    const base = new Date('2026-09-10T12:00:00.000Z');
+
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(base);
+      users.getPublicViewsByIds.mockImplementation(
+        async (ids: string[]) =>
+          new Map(ids.map((id) => [id, { ...authorView, id, username: id }])),
+      );
+    });
+    afterEach(() => jest.useRealTimers());
+
     it('explore excluye al viewer y a sus seguidos, y solo trae MEDIA con medios', async () => {
       social.getFollowedIds.mockResolvedValue(['seguido']);
       users.findPublicUserIds.mockResolvedValue(['ajeno']);
@@ -879,18 +1110,39 @@ describe('PostsService', () => {
       await service.explore(VIEWER_ID, {});
 
       expect(users.findPublicUserIds).toHaveBeenCalledWith([VIEWER_ID, 'seguido']);
-      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
-      expect(where).toMatchObject({
+      const where = scanWheres()[0];
+      expect(where.AND[0]).toMatchObject({
         authorId: { in: ['ajeno'] },
         kind: 'MEDIA',
         media: { some: {} },
+        hiddenAt: null,
       });
+      expect(where.AND[1]).toEqual(VISIBLE);
     });
 
-    it('explore pagina por keyset y devuelve nextCursor solo si hay más', async () => {
+    it('explore ordena por rankAt: afinidad y popularidad pesan sobre la fecha', async () => {
+      users.findPublicUserIds.mockResolvedValue(['ajeno']);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
+      prisma.$queryRaw.mockResolvedValue([{ postId: 'pop', likes: 7, comments: 0, saves: 0 }]);
+      prisma.post.findMany.mockResolvedValue([
+        postRow({ id: 'nuevo', authorId: 'otro', createdAt: new Date(base.getTime() - 1 * HOUR) }),
+        postRow({ id: 'pop', authorId: 'otro', createdAt: new Date(base.getTime() - 10 * HOUR) }), // +12 h
+        postRow({ id: 'afin', authorId: 'afin', createdAt: new Date(base.getTime() - 30 * HOUR) }), // +40 h
+      ]);
+
+      const page = await service.explore(VIEWER_ID, {});
+
+      expect(page.items.map((item) => item.id)).toEqual(['afin', 'pop', 'nuevo']);
+    });
+
+    it('explore pagina por la marca (rankAt, id) y devuelve nextCursor solo si hay más', async () => {
       users.findPublicUserIds.mockResolvedValue(['ajeno']);
       const rows = [1, 2, 3].map((n) =>
-        postRow({ id: `p${n}`, authorId: AUTHOR_ID, createdAt: new Date(2026, 8, 10 - n) }),
+        postRow({
+          id: `p${n}`,
+          authorId: AUTHOR_ID,
+          createdAt: new Date(base.getTime() - n * HOUR),
+        }),
       );
       prisma.post.findMany.mockResolvedValue(rows);
 
@@ -899,11 +1151,14 @@ describe('PostsService', () => {
       expect(first.nextCursor).not.toBeNull();
 
       await service.explore(VIEWER_ID, { limit: 2, cursor: first.nextCursor! });
-      const and = prisma.post.findMany.mock.calls[1][0].where.AND[1];
-      expect(and.OR[0].createdAt.lt).toEqual(rows[1].createdAt);
+      const position = scanWheres()[1].AND[2];
+      expect(position.OR[0]).toEqual({ createdAt: { lt: rows[1].createdAt } });
 
-      prisma.post.findMany.mockResolvedValue([rows[0]]);
-      expect((await service.explore(VIEWER_ID, { limit: 2 })).nextCursor).toBeNull();
+      // Con la marca de la primera página, solo queda p3 (p1 y p2 no son estrictamente menores).
+      prisma.post.findMany.mockResolvedValue(rows);
+      const second = await service.explore(VIEWER_ID, { limit: 2, cursor: first.nextCursor! });
+      expect(second.items.map((item) => item.id)).toEqual(['p3']);
+      expect(second.nextCursor).toBeNull();
     });
 
     it('search restringe a los autores visibles y no consulta si no hay ninguno', async () => {
@@ -916,9 +1171,11 @@ describe('PostsService', () => {
 
       users.findVisibleAuthorIds.mockResolvedValue(['pub', VIEWER_ID]);
       await service.search(VIEWER_ID, 'posts', 'Arte', {});
-      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
+      const where = scanWheres()[0].AND[0];
       expect(where.authorId).toEqual({ in: ['pub', VIEWER_ID] });
       expect(where.kind).toBe('MEDIA');
+      expect(where.hiddenAt).toBeNull();
+      expect(scanWheres()[0].AND[1]).toEqual(VISIBLE);
       expect(where.OR).toEqual([
         { description: { contains: 'Arte', mode: 'insensitive' } },
         { tags: { has: 'arte' } },
@@ -928,7 +1185,7 @@ describe('PostsService', () => {
     it('search de notas mira título, texto de bloques y etiquetas', async () => {
       users.findVisibleAuthorIds.mockResolvedValue(['pub']);
       await service.search(VIEWER_ID, 'notes', 'proceso creativo', {});
-      const where = prisma.post.findMany.mock.calls[0][0].where.AND[0];
+      const where = scanWheres()[0].AND[0];
       expect(where.kind).toBe('NOTE');
       expect(where.OR).toEqual([
         { title: { contains: 'proceso creativo', mode: 'insensitive' } },
@@ -936,10 +1193,26 @@ describe('PostsService', () => {
       ]);
     });
 
+    it('search ordena con el rankAt de D (etiquetas afines suben el resultado)', async () => {
+      users.findVisibleAuthorIds.mockResolvedValue(['pub']);
+      ranking.getTagAffinities.mockResolvedValue(new Map([['acuarela', 20]]));
+      prisma.post.findMany.mockResolvedValue([
+        postRow({ id: 'nuevo', authorId: 'pub', createdAt: new Date(base.getTime() - 2 * HOUR) }),
+        postRow({
+          id: 'tema',
+          authorId: 'pub',
+          tags: ['acuarela'],
+          createdAt: new Date(base.getTime() - 15 * HOUR),
+        }),
+      ]);
+      const page = await service.search(VIEWER_ID, 'posts', 'agua', {});
+      expect(page.items.map((item) => item.id)).toEqual(['tema', 'nuevo']);
+    });
+
     it('#etiqueta busca solo por etiqueta; "#" suelto no devuelve nada', async () => {
       users.findVisibleAuthorIds.mockResolvedValue(['pub']);
       await service.search(VIEWER_ID, 'posts', '#Acuarela', {});
-      expect(prisma.post.findMany.mock.calls[0][0].where.AND[0].tags).toEqual({ has: 'acuarela' });
+      expect(scanWheres()[0].AND[0].tags).toEqual({ has: 'acuarela' });
 
       prisma.post.findMany.mockClear();
       const empty = await service.search(VIEWER_ID, 'posts', '#', {});

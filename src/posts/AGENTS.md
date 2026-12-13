@@ -22,9 +22,10 @@ su biblioteca), el **orden curado** de su feed propio (Fase 2), el **home feed**
   autor en el nuevo orden → `{ reordered: true }`. `400` si el conjunto no coincide exactamente
   (incluido el caso de que `orderedIds` traiga el id de una nota: `owned` solo trae `MEDIA`, así
   que nunca calza).
-- `GET /api/feed?cursor=&limit=` — **home feed v1** (Fase 3): paginado estándar de `Post` con el
-  algoritmo exacto de `API-CONTRACTS.md` (streams S y D, +12 h a favoritos, mezcla 4:1, cursor
-  doble). Determinista y sin aleatoriedad. No filtra por `kind`: una nota es un post más.
+- `GET /api/feed?cursor=&limit=` — **home feed v2** (Fase 5): paginado estándar de `Post` con el
+  algoritmo exacto de `API-CONTRACTS.md` (streams S y D, `rankAt` con favorito, afinidad,
+  etiquetas y popularidad ≤ 96 h, mezcla 4:1, cursor doble). Explore y búsqueda usan el mismo
+  `rankAt` de D (`collectRanked`/`buildScorer`; `engagementByPostIds` para la popularidad). Determinista y sin aleatoriedad. No filtra por `kind`: una nota es un post más.
 
 Formas exactas en [`docs/API-CONTRACTS.md`](../../docs/API-CONTRACTS.md) ("Post",
 "Publicaciones — Fase 2", "Reordenar el feed propio").
@@ -174,5 +175,6 @@ que inyectan `UsersService` desde aquí. Ver la desviación 5 de `docs/ARCHITECT
 - Imágenes de nota/medios exponen `fileAssetId` para editar sin volver a elegir.
 
 ## Pendiente (fases siguientes, no improvisar aquí)
-- **Feed v2** (Fase 5): el mismo endpoint gana los boosts por afinidad. La respuesta y el cursor
-  no cambian (notas incluidas), así que los clientes no se tocan.
+- **Feed v2** (Fase 5): **implementado 2026-12-13**. Toda lectura candidata conserva sus
+  filtros de visibilidad; el ranking solo reordena. Límite conocido: escaneo de hasta 1000
+  filas por stream y petición. `comment.created` lleva `tags` para `ranking`.

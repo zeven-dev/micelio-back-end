@@ -319,7 +319,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   Los cuatro campos sociales de `UserPublic` se calculan en **una** pasada agregada
   (`getGraphInfoFor`), no con cuatro consultas por usuario.
 
-### Home feed v1 (Fase 3)
+### Home feed v1 (Fase 3; reemplazado por v2 el 2026-12-13, ver la sección siguiente)
 - **Módulos:** `src/posts` (+ `src/social` y `src/users` por sus servicios públicos)
 - **Disparador:** `GET /api/feed?cursor=&limit=`
 - **Pasos:** pide al grafo los seguidos, los favoritos y los mutuos → filtra los seguidos
@@ -334,6 +334,26 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   `docs/ARCHITECTURE.md`. El stream D pide a `users` la lista de ids públicos: **límite
   conocido** documentado en `STATUS.md` (a partir de unos miles de usuarios públicos habrá que
   denormalizar o materializar, porque `posts` no puede unir con la tabla `users`).
+
+### Home feed v2 y ranking (Fase 5, 2026-12-13)
+- **Módulos:** `src/ranking` (afinidad), `src/posts` (home, explore, búsqueda de posts/notas),
+  `src/search` (cuentas)
+- **Disparadores:** `GET /api/feed`, `GET /api/explore`, `GET /api/search`; y, para escribir,
+  los eventos `post.liked/unliked/saved/unsaved/shared`, `comment.created`,
+  `user.followed/unfollowed` (listener `RankingListener`, errores solo al log).
+- **Pasos (lectura):** mismo grafo y filtros de visibilidad que v1 → por stream, el recolector
+  lee por `createdAt` desc en lotes de 100 (tope 1000 filas; 10 000 mientras no haya ningún ítem) → por lote pide afinidades de
+  autores/etiquetas (`RankingService`) y popularidad (`engagementByPostIds`) → `rankAt` =
+  `createdAt` + boosts (≤ 96 h) → descarta lo no posterior a la marca del cursor → para cuando
+  nada sin leer puede superar `limit + 1` ítems → ordena `rankAt` desc, `id` desc → mezcla 4:1
+  (solo home).
+- **Pasos (escritura):** el listener aplica el delta (like +1, comentario +2, guardar +3,
+  compartir +2, seguir +5; inversos restan, piso 0; lo propio no cuenta) con un upsert SQL
+  atómico decay-then-add sobre `user_affinities` y, salvo seguir, `user_tag_affinities`.
+- **Notas:** fórmulas en `API-CONTRACTS.md` ("Afinidad y ranking"); constantes en
+  `src/ranking/ranking.constants.ts`. La búsqueda de cuentas reordena hasta 200 coincidencias
+  por afinidad dentro de cada nivel textual. La migración rellena las tablas desde datos
+  existentes: correr `prisma migrate deploy` en producción.
 
 ### Likes y guardados (Fase 4; movido de `social` a `posts` el 2026-09-03 — ver más abajo)
 - **Módulos:** `src/posts` (`PostInteractionsService`/`PostInteractionsController` para like/
@@ -429,7 +449,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   `onDelete: Restrict`, igual que `PostMedia`.
 
 ### Búsqueda y Explore (Fase 9)
-- **Dónde:** `src/search/` (controller + `SearchService`, solo orquesta), `UsersService.searchUserIds`
+- **Dónde:** `src/search/` (controller + `SearchService`, solo orquesta), `UsersService.searchUserMatches`
   / `findVisibleAuthorIds`, `PostsService.search` / `explore` / `listRecent`.
 - **`GET /api/search?q&type=users|posts|notes&cursor&limit`:** `q` 1–60 caracteres. `users`:
   SQL crudo sobre `users."searchText"` (normalizado: minúsculas, sin acentos), orden username

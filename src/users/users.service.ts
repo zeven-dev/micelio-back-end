@@ -564,20 +564,36 @@ export class UsersService {
   }
 
   /**
-   * Búsqueda de cuentas (`GET /api/search?type=users`). Devuelve **ids ya ordenados**; quien
-   * llama arma el `UserPublic`. Solo cuentas activas con correo confirmado (las demás no pueden
-   * iniciar sesión ni tienen presencia pública). Los perfiles privados aparecen: su vista
-   * limitada (username, nombre, avatar) ya es pública. Orden: username exacto, prefijo de
-   * username, prefijo de nombre/palabra, y el resto; luego más seguidores y por último username.
-   * `q` se normaliza igual que `User.searchText` y se escapa para `LIKE`.
+   * Búsqueda de cuentas (`GET /api/search?type=users`). Devuelve ids con el **nivel textual** de
+   * cada coincidencia (0 = username exacto, 1 = prefijo de username, 2 = prefijo de nombre/palabra,
+   * 3 = contiene), ya ordenadas por nivel, seguidores y username. Solo cuentas activas con correo
+   * confirmado; los perfiles privados aparecen (su vista limitada ya es pública). Lo usa `search`
+   * para reordenar por afinidad **dentro** de cada nivel (nunca entre niveles). `q` se normaliza
+   * igual que `User.searchText` y se escapa para `LIKE`.
    */
-  async searchUserIds(q: string, limit: number, offset: number): Promise<string[]> {
+  async searchUserMatches(q: string, limit: number): Promise<{ id: string; tier: number }[]> {
+    const rows = await this.queryUserMatches(q, limit, 0);
+    return rows.map((row) => ({ id: row.id, tier: Number(row.tier) }));
+  }
+
+  private async queryUserMatches(
+    q: string,
+    limit: number,
+    offset: number,
+  ): Promise<{ id: string; tier: number }[]> {
     const term = normalizeSearch(q);
     if (term.length === 0) return [];
     const like = escapeLike(term);
     const now = new Date();
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT u."id"
+    return this.prisma.$queryRaw<{ id: string; tier: number }[]>`
+      SELECT u."id",
+        CASE
+          WHEN lower(u."username") = ${term} THEN 0
+          WHEN lower(u."username") LIKE ${`${like}%`} THEN 1
+          WHEN u."searchText" LIKE ${`${like}%`}
+            OR u."searchText" LIKE ${`% ${like}%`} THEN 2
+          ELSE 3
+        END AS "tier"
       FROM "users" u
       WHERE u."emailVerifiedAt" IS NOT NULL
         AND (
@@ -587,18 +603,11 @@ export class UsersService {
         )
         AND u."searchText" LIKE ${`%${like}%`}
       ORDER BY
-        CASE
-          WHEN lower(u."username") = ${term} THEN 0
-          WHEN lower(u."username") LIKE ${`${like}%`} THEN 1
-          WHEN u."searchText" LIKE ${`${like}%`}
-            OR u."searchText" LIKE ${`% ${like}%`} THEN 2
-          ELSE 3
-        END,
+        "tier",
         (SELECT COUNT(*) FROM "follows" f WHERE f."followedId" = u."id") DESC,
         u."username" ASC
       LIMIT ${limit} OFFSET ${offset}
     `;
-    return rows.map((row) => row.id);
   }
 
   /**
