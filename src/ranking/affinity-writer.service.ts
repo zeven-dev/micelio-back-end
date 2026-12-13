@@ -21,13 +21,13 @@ export class AffinityWriter {
     if (userId === targetUserId || delta === 0) return;
     await this.prisma.$executeRaw`
       INSERT INTO "user_affinities" ("userId", "targetUserId", "score", "updatedAt")
-      VALUES (${userId}, ${targetUserId}, GREATEST(0, ${delta}::double precision), ${now}::timestamp)
+      VALUES (${userId}, ${targetUserId}, GREATEST(0, ${delta}::double precision), (${now}::timestamptz AT TIME ZONE 'UTC'))
       ON CONFLICT ("userId", "targetUserId") DO UPDATE SET
         "score" = GREATEST(0, "user_affinities"."score"
-          * POWER(0.5, GREATEST(0, EXTRACT(EPOCH FROM (${now}::timestamp - "user_affinities"."updatedAt")) / 86400.0)
+          * POWER(0.5, GREATEST(0, EXTRACT(EPOCH FROM ((${now}::timestamptz AT TIME ZONE 'UTC') - "user_affinities"."updatedAt")) / 86400.0)
             / ${AFFINITY_HALF_LIFE_DAYS}::double precision)
           + ${delta}::double precision),
-        "updatedAt" = ${now}::timestamp`;
+        "updatedAt" = (${now}::timestamptz AT TIME ZONE 'UTC')`;
   }
 
   async applyTagDeltas(userId: string, tags: string[], delta: number, now: Date): Promise<void> {
@@ -35,13 +35,13 @@ export class AffinityWriter {
     if (unique.length === 0 || delta === 0) return;
     await this.prisma.$executeRaw`
       INSERT INTO "user_tag_affinities" ("userId", "tag", "score", "updatedAt")
-      SELECT ${userId}, t, GREATEST(0, ${delta}::double precision), ${now}::timestamp
+      SELECT ${userId}, t, GREATEST(0, ${delta}::double precision), (${now}::timestamptz AT TIME ZONE 'UTC')
       FROM unnest(${unique}::text[]) AS t
       ON CONFLICT ("userId", "tag") DO UPDATE SET
         "score" = GREATEST(0, "user_tag_affinities"."score"
-          * POWER(0.5, GREATEST(0, EXTRACT(EPOCH FROM (${now}::timestamp - "user_tag_affinities"."updatedAt")) / 86400.0)
+          * POWER(0.5, GREATEST(0, EXTRACT(EPOCH FROM ((${now}::timestamptz AT TIME ZONE 'UTC') - "user_tag_affinities"."updatedAt")) / 86400.0)
             / ${AFFINITY_HALF_LIFE_DAYS}::double precision)
           + ${delta}::double precision),
-        "updatedAt" = ${now}::timestamp`;
+        "updatedAt" = (${now}::timestamptz AT TIME ZONE 'UTC')`;
   }
 }
