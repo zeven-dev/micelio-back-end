@@ -878,7 +878,8 @@ export class PostsService {
 
   /**
    * Recolector por lotes de un stream. Lee por `createdAt` desc / `id` desc (lotes de
-   * `RANK_BATCH_SIZE`, hasta `RANK_SCAN_LIMIT` filas), calcula `rankAt`, descarta lo que no sea
+   * `RANK_BATCH_SIZE`, hasta `RANK_SCAN_LIMIT` filas, o `RANK_SCAN_HARD_LIMIT` mientras no
+   * haya ningún ítem), calcula `rankAt`, descarta lo que no sea
    * **estrictamente** posterior a la marca `(rankAt, id)` y devuelve lo recolectado ordenado.
    *
    * Como `createdAt ≤ rankAt ≤ createdAt + 96 h`, solo pueden entrar posts con
@@ -969,7 +970,8 @@ export class PostsService {
    * el viewer no sigue (y que no son suyas), ordenadas por `rankAt` del stream D (afinidad,
    * etiquetas y popularidad sobre la fecha). *Límite conocido:* igual que el stream de
    * descubrimiento del home, parte de la lista de ids de autores públicos (ver
-   * `UsersService.findPublicUserIds`) y escanea hasta `RANK_SCAN_LIMIT` filas por petición.
+   * `UsersService.findPublicUserIds`) y escanea hasta `RANK_SCAN_LIMIT` filas por petición
+   * (`RANK_SCAN_HARD_LIMIT` mientras la página siga vacía).
    */
   async explore(
     viewerId: string,

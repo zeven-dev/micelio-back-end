@@ -342,7 +342,7 @@ proceso, no borres la entrada: muévela a "Procesos eliminados" con el motivo.
   los eventos `post.liked/unliked/saved/unsaved/shared`, `comment.created`,
   `user.followed/unfollowed` (listener `RankingListener`, errores solo al log).
 - **Pasos (lectura):** mismo grafo y filtros de visibilidad que v1 → por stream, el recolector
-  lee por `createdAt` desc en lotes de 100 (tope 1000 filas) → por lote pide afinidades de
+  lee por `createdAt` desc en lotes de 100 (tope 1000 filas; 10 000 mientras no haya ningún ítem) → por lote pide afinidades de
   autores/etiquetas (`RankingService`) y popularidad (`engagementByPostIds`) → `rankAt` =
   `createdAt` + boosts (≤ 96 h) → descarta lo no posterior a la marca del cursor → para cuando
   nada sin leer puede superar `limit + 1` ítems → ordena `rankAt` desc, `id` desc → mezcla 4:1

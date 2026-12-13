@@ -594,7 +594,8 @@ página, su marca del cursor **se conserva** para no reiniciarlo en la siguiente
   emite marca para ese stream (y `nextCursor` no es `null`): la del último ítem aportado o, si no
   hubo ninguno, `[createdAt ISO, id]` de la última fila escaneada, que siempre avanza. Así la
   paginación no termina antes de tiempo; a cambio, puede saltarse ítems con boost que quedaron
-  sin leer. Mismo comportamiento en `GET /api/explore` y `GET /api/search` (`nextCursor`).
+  sin leer. Pasadas 10 000 filas sin ningún ítem (en ambos streams, en el home) la página aún puede
+  llegar vacía con `nextCursor` no nulo, y el cursor avanza. Mismo comportamiento en `GET /api/explore` y `GET /api/search` (`nextCursor`).
 
 **Mezcla:** página de `limit` (default 20). Se llena por posiciones 1..limit: cada posición
 múltiplo de 5 (5, 10, 15, 20) toma el siguiente de **D**; el resto toman el siguiente de
