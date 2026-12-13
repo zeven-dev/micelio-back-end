@@ -79,7 +79,7 @@ la misma tarea.
   fugas.
 - [x] **Home feed v1**: `GET /api/feed` implementando **exactamente** la columna v1 del
   algoritmo en `API-CONTRACTS.md` (streams S y D, boost de 12 h a favoritos, mezcla 4:1,
-  cursor doble). Sin afinidad todavía (llega en la Fase 5); nada de aleatoriedad.
+  cursor doble). Afinidad llegó en la Fase 5 (2026-12-13); nada de aleatoriedad.
 
 ## Fase 4 — Interacciones
 - [x] **Likes**: `POST/DELETE /api/posts/:id/like` (idempotentes); `GET /api/posts/:id/likes`
@@ -155,16 +155,20 @@ ningún `type-check`, se ve meses después como "el feed se siente raro". El blo
 código**: repasa que la fórmula de `API-CONTRACTS.md` no tenga huecos (qué pasa con `updatedAt`
 en el futuro, redondeo, empates) y deja fijados los **casos de prueba con fechas fijas**. Con eso
 escrito, las tablas, los listeners, el feed v2 y las specs son Sonnet 5.
-- [ ] **Módulo `ranking`**: tablas `UserAffinity` y `UserTagAffinity` (ver `DATA-MODEL.md`),
-  listeners de `post.liked/unliked`, `comment.created`, `post.saved/unsaved`, `post.shared`
-  con los **pesos y decaimiento exactos** de `API-CONTRACTS.md` ("Afinidad y ranking": vida
-  media 90 días, decay-then-add al escribir). Expone `RankingService` de solo lectura
-  (`effA`, `effT`). Nadie más escribe esas tablas. *Por qué:* decisión del dueño — quien
-  interactúa mucho con un usuario o unas etiquetas debe verlos más.
-- [ ] **Feed v2**: actualizar `GET /api/feed` a la columna v2 del algoritmo (boosts por
-  afinidad con topes 48 h/24 h/72 h). Misma respuesta y cursor; los clientes no cambian.
-- [ ] **Spec de `ranking`**: `src/ranking/AGENTS.md` + specs de los listeners y del decaimiento
-  (probar la fórmula con fechas fijas).
+- [x] **Módulo `ranking`** (2026-12-13): tablas `UserAffinity` y `UserTagAffinity` con backfill
+  SQL (migración `20261213120000_add_ranking_affinity`), listeners de `post.liked/unliked`,
+  `comment.created`, `post.saved/unsaved`, `post.shared` y — nuevo — `user.followed/unfollowed`
+  (+5/−5 solo hacia la persona), con los pesos y el decaimiento de `API-CONTRACTS.md`
+  (decay-then-add atómico en SQL). `RankingService` es de solo lectura (`effA`, `effT`); nadie
+  más escribe esas tablas.
+- [x] **Feed v2** (2026-12-13): `GET /api/feed`, explore y búsqueda de posts/notas con
+  afinidad al autor (48 h), etiquetas (24 h), **popularidad** (24 h) y favorito (12 h); boost
+  total ≤ 96 h. Búsqueda de cuentas reordenada por afinidad dentro de cada nivel textual.
+  Misma respuesta y forma de cursor (en explore/búsqueda `c` pasa a ser `rankAt`).
+- [x] **Spec de `ranking`**: `src/ranking/AGENTS.md` + specs de utilidades (fechas fijas),
+  listener y servicio; specs de posts/search para el orden.
+
+**Fase 5 cerrada el 2026-12-13.** Ver `STATUS.md` para límites conocidos.
 
 ## Fase 6 — Chat (sockets)
 **Modelo: bloque D (Opus 5) → bloque I (Sonnet 5).** Disparadores 1 y 4: entidades nuevas que los

@@ -7,6 +7,12 @@ leer el historial de git.
 
 ```
 
+### 2026-12-13 — Fase 5: afinidad, popularidad y follows en el feed (cierre de fase, back-end)
+- **Listo:** migración `20261213120000_add_ranking_affinity` (tablas `user_affinities` y `user_tag_affinities`, FKs cascade, backfill SQL desde likes/guardados/comentarios no ocultos/follows con decaimiento 90 d, sin autointeracciones ni posts en papelera). `src/ranking` (constantes, `rank.util.ts` puro, `RankingService` de lectura, `AffinityWriter` con upsert atómico decay-then-add, `RankingListener` con `safe()`). `CommentCreatedEvent.tags`. `PostsService`: `engagementByPostIds`, recolector por lotes (`collectRanked`), `buildScorer`, home v2, explore y búsqueda de posts/notas con `rankAt` (cursor `c` = `rankAt`). `SearchService`: cuentas reordenadas por afinidad dentro del nivel textual (`UsersService.searchUserMatches`, pool de 200). Boost total ≤ 96 h. Specs con fechas fijas.
+- **Falta / límites conocidos:** tope de 1000 filas escaneadas por stream y petición (un stream gigante con muchos posts recientes sin afinidad puede dejar fuera algo muy antiguo con boost); la búsqueda de cuentas solo reordena las 200 primeras coincidencias de texto; `post.shared` no tiene productor (el listener está listo); `findPublicUserIds` sigue cargando todos los ids públicos para D/explore; las afinidades de cuentas borradas caen por cascada pero las de posts borrados/ocultos ya acumuladas no se restan.
+- **Necesito:** correr `npx prisma migrate deploy` en producción (crea tablas y rellena). Web y app: `npm run sync:api` (el contrato no cambia de forma; la semántica del cursor de explore/búsqueda sí: `c` = `rankAt`).
+- **Sigue:** C1/C2 en web y app (sync + STATUS/ROADMAP); si el home crece, materializar candidatos o denormalizar autores públicos; productor de `post.shared` al compartir por chat.
+
 ### 2026-12-12 — Script para promover ADMIN (tarea)
 - **Listo:** `npm run admin:create -- --email <correo> [--role ADMIN|SUPPORT|USER]` (`scripts/set-role.ts`); cierra sus sesiones.
 - **Falta:** nada. **Necesito:** `DATABASE_URL` del entorno. **Sigue:** ver `src/admin/AGENTS.md`.

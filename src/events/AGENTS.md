@@ -35,6 +35,10 @@ lógica**. Ver `docs/ARCHITECTURE.md` ("Eventos de dominio como columna vertebra
 - Los payloads llevan lo necesario para que `notifications` (módulo extraíble, sin FKs) no tenga
   que consultar otros dominios: preferir ids + datos denormalizados sobre relaciones.
 
+## Ranking (2026-12-13)
+- `ranking` consume `post.liked/unliked/saved/unsaved/shared`, `comment.created` (ahora con
+  `tags` de la publicación) y `user.followed/unfollowed`. `post.shared` aún no tiene productor.
+
 ## Notificaciones v1 (2026-12-12)
 - `notifications` ya consume `user.followed` (con `isFollowBack`), `user.unfollowed`,
   `post.liked/unliked`, `comment.created` (con `parentCommentAuthorId` y `body`),

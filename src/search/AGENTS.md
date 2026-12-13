@@ -1,7 +1,7 @@
 # Módulo `search`
 
 **Responsabilidad:** `GET /api/search` (cuentas, publicaciones y notas) y `GET /api/explore`
-(Fase 9). Solo orquesta: la consulta de cuentas vive en `UsersService.searchUserIds` y las de
+(Fase 9). Solo orquesta: la consulta de cuentas vive en `UsersService.searchUserMatches`/`searchUserIds` y las de
 contenido en `PostsService.search`/`explore` (regla 7: nada de Prisma de otros dominios aquí).
 
 ## Contrato actual
@@ -9,7 +9,9 @@ contenido en `PostsService.search`/`explore` (regla 7: nada de Prisma de otros d
 - `GET /api/search?q=&type=users|posts|notes&cursor=&limit=` — `q` 1–60 caracteres; `users` →
   `UserPublic[]`, `posts` → `Post` (`MEDIA`), `notes` → `Post` (`NOTE`). Paginado estándar.
 - `GET /api/explore?cursor=&limit=` — `Post` (`MEDIA`) de perfiles públicos que no sigues.
-- Orden v1 sin afinidad (Fase 5 lo cambia sin tocar forma ni cursor): ver `docs/PROCESSES.md`.
+- Orden v2 (2026-12-13): cuentas = hasta 200 coincidencias de texto reordenadas por nivel →
+  `effA` desc → orden original (`RankingService`, solo lectura); posts/notas = `rankAt` de D.
+  Ver `docs/API-CONTRACTS.md` y `docs/PROCESSES.md`.
 
 ## Reglas que no se rompen
 
