@@ -54,3 +54,9 @@ export const RANK_BATCH_SIZE = 100;
  * más allá no compite en esa página.
  */
 export const RANK_SCAN_LIMIT = 1000;
+
+/**
+ * Tope duro mientras la página sigue vacía: se lee más allá de `RANK_SCAN_LIMIT` para no
+ * devolver `items: []` con cursor (los clientes paginan al hacer scroll y quedarían quietos).
+ */
+export const RANK_SCAN_HARD_LIMIT = 10_000;

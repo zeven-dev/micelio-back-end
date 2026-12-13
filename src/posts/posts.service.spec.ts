@@ -1006,13 +1006,13 @@ describe('PostsService', () => {
       expect(page.items).toHaveLength(20);
     });
 
-    it('recolector: cortado por el tope con ≤ limit ítems, sigue emitiendo cursor y avanza', async () => {
+    it('recolector: con la página vacía sigue leyendo más allá del tope (sin páginas vacías)', async () => {
       follow(['seguido', 'afin']);
       users.findPublicUserIds.mockResolvedValue([]);
       ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
-      // 1200 posts de `afin` (createdAt −60 h, rankAt −20 h: boost de 40 h) que van **antes** de la
-      // marca pero con `createdAt` por debajo de ella, y 3 de `seguido` realmente posteriores
-      // (−70 h). Las primeras 1000 filas escaneadas se descartan: sin cursor se perdería el resto.
+      // 1200 posts de `afin` (createdAt −60 h, rankAt −20 h) van **antes** de la marca y se
+      // descartan; 3 de `seguido` (−70 h) sí van después. Sin ítems al llegar a 1000 filas, el
+      // recolector sigue hasta el tope duro y los encuentra en la misma página.
       const rows = [
         ...Array.from({ length: 1200 }, (_, n) =>
           feedPost(`a${String(n).padStart(4, '0')}`, 'afin', 60),
@@ -1024,11 +1024,30 @@ describe('PostsService', () => {
       const cursor = Buffer.from(JSON.stringify({ s: mark, d: null })).toString('base64url');
 
       const first = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor });
-      expect(first.items).toEqual([]);
+      expect(first.items.map((item) => item.id).sort()).toEqual(['s1', 's2', 's3']);
+      expect(first.nextCursor).toBeNull();
+    });
+
+    it('recolector: cortado por el tope con algún ítem, emite cursor y avanza', async () => {
+      follow(['seguido', 'afin']);
+      users.findPublicUserIds.mockResolvedValue([]);
+      ranking.getAuthorAffinities.mockResolvedValue(new Map([['afin', 40]]));
+      // `k` (−31 h) va después de la marca y se lee primero; luego 1200 de `afin` descartados: el
+      // escaneo corta en 1000 con un solo ítem. La página trae `k` y un cursor no nulo.
+      const rows = [
+        feedPost('k', 'seguido', 31),
+        ...Array.from({ length: 1200 }, (_, n) =>
+          feedPost(`a${String(n).padStart(4, '0')}`, 'afin', 60),
+        ),
+        ...[1, 2, 3].map((n) => feedPost(`s${n}`, 'seguido', 70)),
+      ];
+      fakeDb(rows);
+      const mark = [new Date(base.getTime() - 30 * HOUR).toISOString(), 'zzz'];
+      const cursor = Buffer.from(JSON.stringify({ s: mark, d: null })).toString('base64url');
+
+      const first = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor });
+      expect(first.items.map((item) => item.id)).toEqual(['k']);
       expect(first.nextCursor).not.toBeNull();
-      const firstMark = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString()).s;
-      // Marca = última fila escaneada (la 1000ª por id desc), distinta de la de entrada.
-      expect(firstMark).toEqual([new Date(base.getTime() - 60 * HOUR).toISOString(), 'a0200']);
 
       const second = await service.getHomeFeed(VIEWER_ID, { limit: 20, cursor: first.nextCursor! });
       expect(second.items.map((item) => item.id).sort()).toEqual(['s1', 's2', 's3']);

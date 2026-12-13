@@ -587,7 +587,9 @@ página, su marca del cursor **se conserva** para no reiniciarlo en la siguiente
   `createdAt` desc en lotes de 100, se calcula `rankAt`, se descartan los que no sean
   estrictamente posteriores a la marca del cursor y se para cuando hay `limit + 1` ítems con
   `rankAt` por encima de `createdAtMínimoLeído + 96 h` (nada sin leer puede superarlos) o se
-  agotan las filas. **Límite conocido:** tope de 1000 filas escaneadas por stream y petición. Si el
+  agotan las filas. **Límite conocido:** tope de 1000 filas escaneadas por stream y petición
+  (mientras el stream no haya aportado ningún ítem se sigue leyendo hasta 10 000, para no devolver
+  páginas vacías con cursor que dejarían quieto el scroll infinito de los clientes). Si el
   tope corta el escaneo (quedan filas sin leer) y el stream aporta `≤ limit` ítems, igual se
   emite marca para ese stream (y `nextCursor` no es `null`): la del último ítem aportado o, si no
   hubo ninguno, `[createdAt ISO, id]` de la última fila escaneada, que siempre avanza. Así la

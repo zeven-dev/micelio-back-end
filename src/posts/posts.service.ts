@@ -27,7 +27,12 @@ import { decodeCursor, encodeCursor } from '../common/pagination/cursor.util';
 import { DOMAIN_EVENTS, PostCreatedEvent, PostDeletedEvent } from '../events/domain-events';
 import { FilesService, LibraryAssetRef } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { MAX_BOOST_MS, RANK_BATCH_SIZE, RANK_SCAN_LIMIT } from '../ranking/ranking.constants';
+import {
+  MAX_BOOST_MS,
+  RANK_BATCH_SIZE,
+  RANK_SCAN_HARD_LIMIT,
+  RANK_SCAN_LIMIT,
+} from '../ranking/ranking.constants';
 import { computeRankAt, EngagementCounts, RankStream } from '../ranking/rank.util';
 import { RankingService } from '../ranking/ranking.service';
 import { SocialService } from '../social/social.service';
@@ -906,7 +911,10 @@ export class PostsService {
     let scanned = 0;
     let capped = true;
 
-    while (scanned < RANK_SCAN_LIMIT) {
+    // Con la página aún vacía se sigue leyendo hasta el tope duro: una página vacía con cursor
+    // dejaría quieto el scroll infinito de los clientes.
+    const budget = () => (kept.length === 0 ? RANK_SCAN_HARD_LIMIT : RANK_SCAN_LIMIT);
+    while (scanned < budget()) {
       const position: Prisma.PostWhereInput = after
         ? {
             OR: [
@@ -924,7 +932,7 @@ export class PostsService {
       const batch: ScanPost[] = await this.prisma.post.findMany({
         where: { AND: [where, visible, position] },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: Math.min(RANK_BATCH_SIZE, RANK_SCAN_LIMIT - scanned),
+        take: Math.min(RANK_BATCH_SIZE, budget() - scanned),
         select: SCAN_SELECT,
       });
       if (batch.length === 0) {
